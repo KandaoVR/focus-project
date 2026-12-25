@@ -9,7 +9,7 @@ Start Focus Studio with the preview on and clear the space around the head. This
 ```sh
 uv run python -m focus models                              # once
 uv run python -m focus alive                               # body only, no microphone
-uv run --extra voice python -m focus alive --voice --speak # ears and mouth
+uv run --extra voice --extra things python -m focus alive --voice --speak # ears, mouth and an eye for objects
 ```
 
 The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open http://localhost:8765 for the faces, a Stop button and the room map: a panorama of what it remembers, with the live view lit up inside it. The panorama stays in memory and is gone when the app quits. Ctrl-C returns the camera to its previous settings.
@@ -20,6 +20,7 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 | **Ears** ([talk.py](focus/talk.py)) | “Hey Focus, look at me / look around / look left / dance / do a trick / stop staring / stop”. “Remember this as the door”, then “look at the door”. Chinese works too: 看我, 跳舞, 别看, 记住这里是门口, 停. Looking at the lens while you speak counts as saying its name. |
 | **Mouth** | Anything else you say to it gets a gesture first and one short line after. |
 | **Who** ([people.py](focus/people.py)) | A voice is paired with the face whose mouth moved. After `focus enroll --name you`, strangers get a head shake, though anyone can say stop. |
+| **Things** ([things.py](focus/things.py)) | Names common objects on this Mac and pins them to the map. Say “zoom into the air conditioner”, click its box in the panel, or wait until it gets curious by itself. The replies see these labels, never the picture. The first run downloads a 27 MB model. The detector, [Ultralytics YOLOE](https://docs.ultralytics.com/models/yoloe/), is AGPL-3.0, so it stays an optional extra. |
 | **Mischief** ([alive.py](focus/alive.py)) | Look back at it and it snaps away, waits a second, then peeks. It also gets curious, bored, startled and sleepy. `--mischief 0` to `1`. |
 | **Meetings** ([calls.py](focus/calls.py)) | When another app opens a microphone, or Studio's virtual camera is on, it stops performing and listening and hands over to Studio's own tracking. It returns four seconds after the call. “Meeting mode”, or `focus meeting`, does it by hand. |
 

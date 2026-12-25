@@ -9,6 +9,7 @@ from focus.calls import is_call
 from focus.people import People, Person
 from focus.slam import Map, bearing
 from focus.talk import Gate, addressed, command
+from focus.things import Things
 from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
 
 
@@ -68,7 +69,9 @@ class WordTests(unittest.TestCase):
             "Focus, remember this as the door": ("remember", "door"),
             "Focus, look at the door": ("look_place", "door"), "记住这里是门口": ("remember", "门口"),
             "Focus, stop staring at me": ("look_away", None), "Focus, don't dance": None,
-            "Focus, how are you today": None, "别看我": ("look_away", None),
+            "Focus, how are you today": None, "Oh, zoom into the mouse.": ("zoom_to", "mouse"),
+            "zoom in on my lamp": ("zoom_to", "lamp"), "Zoom back.": ("zoom_out", None), "zoom in please": ("zoom_in", None),
+            "放大空调": ("zoom_to", "空调"), "Can you look at my air conditioner?": ("look_place", "air conditioner"), "别看我": ("look_away", None),
         }.items():
             self.assertEqual(command(text), want, text)
         self.assertTrue(addressed("okay focus dance"))
@@ -98,6 +101,39 @@ class WordTests(unittest.TestCase):
         self.assertFalse(is_call("us.zoom.xos", 1, me=1))
 
 
+def seen(name="air conditioning", score=.9, box=(300, 100, 400, 140)):
+    return name, score, np.array(box, float)
+
+
+class ThingTests(unittest.TestCase):
+    def test_remembers_where_things_are(self):
+        t = Things(detect=lambda f: [])
+        t.merge([seen()], [0, 0], FOCAL, 1)
+        self.assertEqual(t.known, [])                          # one look can be wrong
+        # The same spot on the wall, seen from another angle and called something else.
+        x = 350 - FOCAL * np.tan(np.radians(10))
+        t.merge([seen("exhaust hood", box=(x-50, 100, x+50, 140)), seen("newlywed", box=(0, 0, 90, 90))], [10, 0], FOCAL, 2)
+        self.assertEqual([k.name for k in t.known], ["air conditioner"])
+        for words in ("my air conditioner please", "the AC", "空调"):
+            self.assertIs(t.find(words), t.known[0], words)
+        self.assertIsNone(t.find("place"))                     # contains "ac"
+        for i in range(12):
+            t.merge([], [0, 0], FOCAL, 3 + i)
+        self.assertEqual(t.all, [])                            # taken away
+
+    def test_surest_name_wins(self):
+        t = Things(detect=lambda f: [])
+        for i in range(2):
+            t.merge([seen("laptop", .4), seen("keyboard", .8)], [0, 0], FOCAL, i)
+        self.assertEqual([k.name for k in t.known], ["keyboard"])
+        for i in range(2):
+            t.merge([seen("laptop", .4)], [0, 0], FOCAL, i)
+        self.assertEqual([k.name for k in t.known], ["keyboard"])   # not two things in one spot
+        for i in range(20):
+            t.merge([seen("laptop", .4)], [0, 0], FOCAL, i)
+        self.assertEqual([k.name for k in t.known], ["laptop"])     # but it can change its mind
+
+
 class BrainTests(unittest.TestCase):
     def setUp(self):
         self.people = People(known={}, detector=Walker(None), recognizer=Recognizer())
@@ -111,13 +147,40 @@ class BrainTests(unittest.TestCase):
     def test_gestures_come_home_inside_the_envelope(self):
         for name, beats in MOVES.items():
             self.assertEqual(beats[-1][:2], (0, 0), name)
-            self.assertTrue(all(abs(p) <= 24 and abs(t) <= 9 and h <= 2.5 for p, t, h in beats), name)
+            self.assertTrue(all(abs(p) <= 36 and abs(t) <= 12 and h <= 2.5 for p, t, h in beats), name)
 
     def test_only_listens_when_spoken_to(self):
         self.assertIsNone(self.brain.hear("let's go dance tonight with everyone", 0, 1, 1))
         self.assertIsNone(self.brain.playing)
         self.brain.hear("Focus, dance", 0, 1, 1)
         self.assertEqual(self.brain.playing, "dance")
+
+    def test_alone_with_you_it_goes_and_looks(self):
+        things = self.brain.things = Things(detect=lambda f: [])
+        for i in range(2):
+            things.merge([seen()], [0, 0], FOCAL, i)
+        self.brain.hear("oh zoom into the air conditioner", 0, 1, 1)
+        self.assertIsNone(self.brain.playing)                  # nobody here, so not for us
+        self.person(talk=[(.5, .9)])
+        self.brain.hear("we should zoom into the subject", 0, 1, 1)
+        self.assertNotEqual(self.brain.playing, "inspect")
+        self.brain.hear("oh zoom into the air conditioner", 0, 1, 1)
+        self.assertEqual(self.brain.playing, "inspect")
+
+    def test_listens_instead_of_clowning(self):
+        self.person(turned_away=True, looking=True)
+        self.brain.talking, self.brain.next_whim, self.brain.next_catch = True, 0, 0
+        for t in range(10, 20):
+            self.people.tracks[0].seen = t * .1
+            self.brain.tick(t * .1, True)
+            self.assertIsNone(self.brain.playing)
+
+    def test_no_trick_twice_in_a_row(self):
+        p, played = self.person(), []
+        for i in range(40):
+            self.brain.whim(p, 1.)
+            played.append(self.brain.recent[-1])
+        self.assertTrue(all(a != b for a, b in zip(played, played[1:])))
 
     def test_voice_is_paired_with_the_moving_mouth(self):
         quiet = self.person((-20, 0), talk=[(.5, .1)])
@@ -206,6 +269,45 @@ class ReelTake(_Simulated):
         self.assertLess(hidden[-1] - hidden[0], 1.7)
         self.assertGreater(caught[0][1], 30)                # was watching
         self.assertGreater(caught[-1][1], 34)               # and looks again
+
+
+class InspectTake(_Simulated):
+    def test_swings_over_zooms_and_comes_back(self):
+        app, _ = self.app(things=True)
+        app.brain.next_whim = 1e9
+        for i in range(2):
+            app.things.merge([seen()], [25, 5], FOCAL, i)
+        thing = app.things.known[0]
+        app.brain.obey("look_place", "air conditioner", self.now)
+        start, zooms = self.now, []
+        def each(t):
+            zooms.append((t, self.studio.zoom, *self.studio.pose()))
+        self.step(app, 7, each)                                # the simulator fails if it moves while zoomed
+        close = [z for z in zooms if z[1] == 100]
+        self.assertLess(close[0][0], 3)
+        np.testing.assert_allclose(close[-1][2:], thing.at, atol=4.5)
+        self.assertEqual(self.studio.zoom, 0)
+        np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
+        self.assertIn("air conditioner (right)", app.scene())
+
+    def test_a_call_ends_the_close_up(self):
+        app, _ = self.app()
+        app.brain.obey("zoom_in", None, self.now)
+        self.step(app, 1.5)
+        self.assertEqual(self.studio.zoom, 100)
+        self.studio.status = dict(virtual_camera_enabled=True)
+        self.step(app, 1)
+        self.assertEqual((app.gate, self.studio.zoom), ("meeting", 0))
+
+    def test_naughty_is_faster_than_polite(self):
+        app, walker = self.app()
+        walker.at = np.array([0., -3.])
+        self.step(app, 1)
+        app.brain.next_whim = 1e9
+        app.brain.caught(app.people.tracks[0], self.now)
+        start = self.now
+        away = next(r[0] for r in self.step(app, 4) if abs(r[1]) > 28)
+        self.assertLess(away - start, 1.4)
 
 
 class MeetingTake(_Simulated):

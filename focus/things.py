@@ -1,0 +1,185 @@
+"""What is in the room, and where. A local detector names things, the map remembers them.
+
+Optional: needs the "things" extra. Without it Focus only knows places you teach it.
+"""
+from dataclasses import dataclass, field
+import hashlib
+import os
+import queue
+import threading
+import time
+import urllib.request
+
+import numpy as np
+
+from .faces import LOCAL
+from .slam import bearing, project, rays
+
+MODEL = "yoloe-11s-seg-pf.pt"
+DIGEST = "292bdf157a9ec7315f34b567cb93467c5043cd1889a1cc18abbfdeb88d7a948d"
+URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/" + MODEL
+
+# The detector knows 4,585 labels, "newlywed" among them. Only these reach Focus.
+# name: other labels that mean the same / words people say
+LABELS = {
+    "air conditioner": "air conditioning, exhaust hood / aircon, ac, 空调",
+    "mouse": " / 鼠标", "keyboard": "laptop keyboard, musical keyboard / 键盘",
+    "laptop": " / macbook, computer, 电脑", "monitor": "computer monitor, computer screen, screen, television / tv, display, 屏幕, 显示器",
+    "speaker": " / 音箱", "headphones": "headphone, headset / 耳机", "microphone": "boom microphone / mic, 麦克风",
+    "camera": "webcam, video camera, film camera / 相机, 摄像头", "tripod": " / 三脚架",
+    "lamp": "table lamp, bedside lamp, wall lamp / light, 灯", "fan": "floor fan, mechanical fan, ceiling fan / 风扇",
+    "clock": "wall clock, alarm clock, digital clock / 钟", "watch": " / 手表",
+    "phone": "smartphone, iphone / 手机", "tablet": "tablet computer / ipad, 平板",
+    "book": "paperback book, hardback book, comic book, notebook / 书", "pen": "pencil, fountain pen / 笔",
+    "cup": "mug, coffee cup, paper cup, insulated cup / 杯子", "bottle": "thermos bottle, glass bottle, baby bottle, wine bottle / 瓶子",
+    "plant": "pitcher plant / 植物", "flower": " / 花", "vase": "glass vase / 花瓶",
+    "toy": "stuffed toy, teddy, doll, rag doll, figurine, duck, wood duck, piggy bank, snowman, robot / 玩具, 鸭子",
+    "picture": "frame, picture frame, photo frame, decorative picture, poster, watercolor painting, oil painting / painting, 画",
+    "mirror": "bathroom mirror / 镜子", "window": "bay window, bedroom window, glass window / 窗", "door": "bathroom door, glass door / 门",
+    "curtain": "blind, shower curtain / 窗帘", "shelf": "bookshelf / 架子", "cabinet": "side cabinet, file cabinet, drawer / 柜子",
+    "chair": "office chair, computer chair, swivel chair, folding chair, stool / 椅子", "sofa": "couch / 沙发", "pillow": "throw pillow / 枕头", "bed": "day bed, bunk bed / 床",
+    "bag": "handbag, backpack, tote bag, shoulder bag, paper bag, shopping bag / 包", "box": "cardboard box, storage box, carton / 盒子",
+    "hat": "cap, baseball hat, straw hat / 帽子", "guitar": "bass guitar / 吉他", "piano": " / 钢琴",
+    "cat": "persian cat / 猫", "dog": " / 狗", "umbrella": " / 伞", "printer": " / 打印机", "remote": " / 遥控器",
+    "calendar": " / 日历", "scissors": " / 剪刀", "tissue": " / 纸巾", "towel": "face towel, hand towel, bath towel / 毛巾",
+}
+LABEL, WORDS = {}, {}
+for _name, _text in LABELS.items():
+    _same, _said = ([w.strip() for w in part.split(",") if w.strip()] for part in _text.split("/"))
+    LABEL |= dict.fromkeys([_name, *_same], _name)
+    WORDS[_name] = [_name, *_same, *_said]
+
+
+@dataclass
+class Thing:
+    name: str
+    at: np.ndarray                 # yaw, pitch
+    size: np.ndarray               # degrees
+    seen: float
+    count: int = 1
+    missed: int = 0
+    whole: bool = True             # not cut off by the edge of the view
+    visited: float = field(default=-1e9)
+
+
+class Things(threading.Thread):
+    """Offer it still frames. It looks when idle, about every two seconds."""
+
+    def __init__(self, detect=None):
+        super().__init__(daemon=True)
+        self.detect = detect
+        self.inbox = queue.Queue(maxsize=1)
+        self.all = []
+        self.offered = 0.
+        self.state = "loading"
+
+    @property
+    def known(self):
+        """Seen at least twice. One look can be wrong."""
+        return [t for t in list(self.all) if t.count >= 2]
+
+    def load(self):
+        path = LOCAL / MODEL
+        if not path.exists():
+            with urllib.request.urlopen(URL, timeout=45) as response:
+                data = response.read()
+            if hashlib.sha256(data).hexdigest() != DIGEST:
+                raise ValueError("Model download failed checksum verification")
+            path.write_bytes(data)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:  # a .pt file can run code
+            raise ValueError(f"Unexpected {MODEL} checksum")
+        # Set before import: no usage reports, no surprise installs, settings stay in here.
+        os.environ |= dict(YOLO_OFFLINE="true", YOLO_AUTOINSTALL="false", YOLO_VERBOSE="false", YOLO_CONFIG_DIR=str(LOCAL))
+        from ultralytics import YOLO
+        import torch
+        model, device = YOLO(path), "mps" if torch.backends.mps.is_available() else "cpu"
+
+        def detect(frame):
+            r = model.predict(frame, imgsz=640, conf=.3, device=device, verbose=False)[0].boxes
+            return [(model.names[int(c)], float(p), b) for c, p, b in zip(r.cls, r.conf, r.xyxy.cpu().numpy())]
+        detect(np.zeros((360, 640, 3), np.uint8))   # the first run compiles for several seconds
+        return detect
+
+    def prepare(self):
+        """Load before the camera wakes. The import stalls every thread for seconds."""
+        try:
+            self.detect = self.detect or self.load()
+        except Exception as error:
+            self.state = f"off ({type(error).__name__})"
+            print(f"  cannot name things: {type(error).__name__}. Add --extra things to the command.", flush=True)
+            return
+        self.state = "looking"
+        self.start()
+
+    def run(self):
+        while True:
+            frame, pose, focal, now = self.inbox.get()
+            try:
+                self.merge(self.detect(frame), pose, focal, now)
+            except Exception as error:
+                self.state = f"retrying ({type(error).__name__})"
+
+    def offer(self, frame, pose, focal, now, every=2.):
+        if now - self.offered > every and self.inbox.empty() and self.is_alive():
+            self.offered = now
+            self.inbox.put_nowait((frame, np.array(pose), focal, now))
+
+    def merge(self, found, pose, focal, now):
+        kept = []
+        for label, score, box in sorted(found, key=lambda f: -f[1]):
+            name = LABEL.get(label)
+            w, h = box[2]-box[0], box[3]-box[1]
+            if name is None or w*h > .45*640*360 or min(w, h) < 12:
+                continue
+            # Two names for one object: the surer one wins.
+            if any(overlap(box, b) > .5 for _, b in kept):
+                continue
+            kept.append((name, box))
+        touched = set()
+        for name, box in kept:
+            at = bearing([(box[0]+box[2])/2, (box[1]+box[3])/2], pose, focal)
+            size = np.degrees([(box[2]-box[0])/focal, (box[3]-box[1])/focal])
+            whole = bool(box[0] > 4 and box[1] > 4 and box[2] < 636 and box[3] < 356)
+            old = min((t for t in self.all if t.name == name and id(t) not in touched
+                       and np.linalg.norm(t.at - at) < max(8, .6*max(*t.size, *size))),
+                      key=lambda t: np.linalg.norm(t.at - at), default=None)
+            corners = lambda at, size: [*(at - size/2), *(at + size/2)]
+            if old is None and any(overlap(corners(at, size), corners(t.at, t.size)) > .4 for t in self.all):
+                continue    # already has a name. If that one is wrong it fades, then this one gets in
+            if old is None:
+                old = Thing(name, at, size, now, whole=whole)
+                self.all = [*self.all, old]
+            else:
+                if whole or not old.whole:   # a cut-off view must not move a good one
+                    blend = .5 if whole == old.whole else 1.
+                    old.at, old.size = old.at + blend*(at-old.at), old.size + blend*(size-old.size)
+                    old.whole = whole
+                old.seen, old.count, old.missed = now, old.count + 1, 0
+            touched.add(id(old))
+        # Should have been in view and was not, again and again: it is gone.
+        for t in self.all:
+            if id(t) in touched:
+                continue
+            x, y = project(rays([[320, 180]], t.at, focal), pose, focal)[0]
+            if np.linalg.norm(t.at - pose) < 40 and 60 < x < 580 and 50 < y < 310:
+                t.missed += 1
+        self.all = [t for t in self.all if t.missed < (3 if t.count < 2 else 12)]
+
+    def find(self, text, pose=(0, 0)):
+        """The thing somebody means, nearest first."""
+        text = f" {(text or '').lower()} "
+        def said(word):
+            return word in text if not word.isascii() else f" {word} " in text or f" {word}s " in text
+        # Longest word first, so "laptop keyboard" is not the laptop.
+        hits = [(max((len(w) for w in WORDS[t.name] if said(w)), default=0), t) for t in self.known]
+        hits = [h for h in hits if h[0]]
+        return min(hits, key=lambda h: (-h[0], np.linalg.norm(h[1].at - pose)))[1] if hits else None
+
+
+def overlap(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0
+    both = w * h
+    return both / ((a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - both)

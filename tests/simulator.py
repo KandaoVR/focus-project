@@ -52,6 +52,7 @@ class FakeStudio:
         self.a = self.b = np.array([0., 0.])
         self.t = -9.
         self.log = []
+        self.zoom = 0
 
     def pose(self, at=None):
         t = (self.clock() if at is None else at) - self.t - .33
@@ -63,7 +64,10 @@ class FakeStudio:
         if name == "get_device_status":
             return dict(dict(device_connected=True, is_upgrading=False, privacy_mode_active=False,
                              virtual_camera_enabled=False, preview_enabled=True, current_mode=self.mode), **self.status)
+        if name == "set_zoom":
+            self.zoom = args["level"]
         if name == "move_gimbal":
+            assert self.zoom == 0, "moved while zoomed in"
             assert self.mode == "manual"
             self.a = self.pose()
             step = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}[args["direction"]]
@@ -79,7 +83,10 @@ class FakeStudio:
 
     def raw(self, name, **args):
         self.frame_time()
-        jpg = cv2.imencode(".jpg", self.room.view(self.pose(self.clock() - .08)))[1].tobytes()
+        view = self.room.view(self.pose(self.clock() - .08))
+        if self.zoom:
+            view = cv2.warpAffine(view, cv2.getRotationMatrix2D((320, 180), 0, 1 + .0093*self.zoom), (640, 360))
+        jpg = cv2.imencode(".jpg", view)[1].tobytes()
         return dict(content=[dict(type="image", data=base64.b64encode(jpg).decode())])
 
 

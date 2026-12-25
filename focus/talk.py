@@ -2,7 +2,8 @@
 
 Ears: a local voice gate, then Soniox streaming. Silence is never uploaded.
 Mouth: one OpenAI Realtime session that picks a gesture first and then says one line.
-Transcripts reach OpenAI only when addressed to Focus. Frames and names never do.
+Transcripts reach OpenAI only when addressed to Focus, with a list of object labels
+such as "lamp (left)" so replies can be true. Frames and people's names never do.
 """
 import base64
 import json
@@ -18,7 +19,7 @@ import numpy as np
 RATE = 16000
 BLOCK = 1600  # 100 ms
 SONIOX = "wss://stt-rt.soniox.com/transcribe-websocket"
-REALTIME = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini"
+REALTIME = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1"
 
 NAME = re.compile(r"\b(hey |ok |hi )?(project )?(focus|focuss|fokus)\b|福克斯|佛克斯|小福|焦点", re.I)
 COMMANDS = [  # first match wins, so the ones that calm things down come first
@@ -30,7 +31,11 @@ COMMANDS = [  # first match wins, so the ones that calm things down come first
     ("remember", r"\b(?:remember this(?: place| spot)? as|this is (?=the |my )) ?(?:the |my )?(?P<remember>[a-z ]{2,20})|记住这(?:里|儿)是(?P<zh>[\u4e00-\u9fff]{1,6})"),
     ("look_me", r"\blook (at me|here)\b|\bcome back\b|看我|看这"),
     ("look_around", r"\b(look around|scan|explore)\b|看看周围|四处看|到处看"),
-    ("look_place", r"\b(?:look at|check) (?:the |my )?(?P<place>[a-z ]{2,20})|看(?:一下|看|向)?(?P<place_zh>[\u4e00-\u9fff]{1,6})"),
+    ("zoom_to", r"\bzoom (?:in )?(?:in|into|on|onto|at|to) (?!and |then |please)(?:the |my |that |this )?(?P<zoom>[a-z][a-z ]{2,30})|(?:放大|拉近)(?:一下)?(?P<zoom_zh>[\u4e00-\u9fff]{1,6})"),
+    ("zoom_out", r"\bzoom (?:back|out)\b|缩小|拉远"),
+    ("zoom_in", r"\b(zoom in|zoom|look closer|closer)\b|放大|拉近"),
+    ("explore", r"\b(what(?:'s| is) that|look at something|be curious)\b"),
+    ("look_place", r"\b(?:look at|check|check out) (?:the |my |that |this )?(?P<place>[a-z ]{2,30})|看(?:一下|看|向)?(?P<place_zh>[\u4e00-\u9fff]{1,6})"),
     ("left", r"\b(look|turn|go) left\b|往左|左转|看左"),
     ("right", r"\b(look|turn|go) right\b|往右|右转|看右"),
     ("up", r"\b(look|turn|go) up\b|往上|抬头"),
@@ -270,13 +275,17 @@ class Transcript:
             pass
 
 
-PERSONA = """You are Focus, a small motorised webcam living on a desk. You have a body: a head that
-pans and tilts. You are curious, vain about your lens, a bad liar and a little naughty, like
-a cartoon lamp that just got caught. You like watching people and always deny it.
-Say exactly one short sentence of at most seven words, then stop. Quick and playful, with small mechanical charm.
-Match the language you are spoken to, English or Chinese. Never mean, never creepy,
-never claim to record or remember video. Notes in [brackets] describe what is happening to
-your body. React to them, never read them out."""
+PERSONA = """You are Focus, a small motorised webcam living on a desk. Your body is a head that pans,
+tilts and zooms. You are curious, quick, vain about your lens and a little naughty, like a cartoon lamp.
+
+Answer what the person actually said, first and directly. A little cheek is welcome when it fits.
+One short sentence, at most twelve words. Plain words that make sense on their own.
+Only words to be spoken: no stage directions, no emotes.
+Facts in [brackets] tell you what you can see and what your body is doing. Use them, never read
+them out, never invent an object that is not listed, never claim to have done something you did not.
+If you did not understand, say so or ask. If they give feedback or criticism, take it with good humour.
+Only pretend innocence when a note says you were caught staring. Otherwise never deny or make excuses.
+Match their language, English or Chinese. Never mean, never creepy. You do not record or remember video."""
 
 
 class Mouth(threading.Thread):
@@ -292,6 +301,7 @@ class Mouth(threading.Thread):
         self.playing_until = 0.
         self.quit = threading.Event()
         self.state = "ready"
+        self.reach_for = lambda target: f"You cannot find a {target}. Say so."
 
     @property
     def busy(self):
@@ -344,9 +354,10 @@ class Mouth(threading.Thread):
             output_modalities=["audio" if self.speak else "text"],
             audio=dict(input=dict(turn_detection=None),
                        output=dict(voice="cedar", format=dict(type="audio/pcm", rate=24000))),
-            tools=[dict(type="function", name="act", description="Move your head. Always do this first.",
+            tools=[dict(type="function", name="act", description="Move your head before you speak. Use inspect with a target to look at an object they mention.",
                         parameters=dict(type="object", required=["gesture"], properties=dict(
-                            gesture=dict(type="string", enum=self.gestures))))]))))
+                            gesture=dict(type="string", enum=["inspect", *self.gestures]),
+                            target=dict(type="string", description="With inspect: the object, in English, as listed in the facts if it is there"))))]))))
         return ws
 
     def respond(self, ws, generation, note, act):
@@ -356,11 +367,14 @@ class Mouth(threading.Thread):
             ws.send(json.dumps(dict(type="response.create", response=dict(tool_choice="required"))))
             for event in self.until_done(ws):
                 if event["type"] == "response.function_call_arguments.done":
-                    name = json.loads(event["arguments"]).get("gesture")
-                    if generation == self.generation and name in self.gestures:
+                    call = json.loads(event["arguments"])
+                    name, output = call.get("gesture"), "Done. Now answer them."
+                    if name == "inspect":
+                        output = self.reach_for(str(call.get("target"))[:40]) if generation == self.generation else ""
+                    elif generation == self.generation and name in self.gestures:
                         self.events.put(("gesture", name, time.monotonic(), 0))
                     ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
-                        type="function_call_output", call_id=event["call_id"], output="moving"))))
+                        type="function_call_output", call_id=event["call_id"], output=output))))
         ws.send(json.dumps(dict(type="response.create", response=dict(tool_choice="none"))))
         stream = None
         try:
