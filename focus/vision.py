@@ -19,7 +19,7 @@ def background(frame, face=None):
     return cv2.SIFT_create(nfeatures=800, contrastThreshold=.018).detectAndCompute(gray, mask)
 
 
-def displacement(home, current):
+def registration(home, current):
     a, src = home
     b, dst = current
     if src is None or dst is None or len(dst) < 2:
@@ -39,4 +39,9 @@ def displacement(home, current):
     if matrix is None or mask.sum() < max(16, .45 * len(good)):
         return None
     keep = mask.ravel().astype(bool)
-    return np.median((y - x)[keep], axis=0)
+    return matrix, np.median((y - x)[keep], axis=0)
+
+
+def displacement(home, current):
+    result = registration(home, current)
+    return None if result is None else result[1]

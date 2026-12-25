@@ -30,6 +30,8 @@ class Rig:
         self.map = {}
 
     def move(self, angle, speed, *, tilt=False):
+        if self.studio.motor_running() is True:
+            raise RuntimeError("Gimbal still moving. No new move issued.")
         start = time.monotonic()
         if tilt:
             self.studio.move(1, angle, speed)
@@ -37,12 +39,15 @@ class Rig:
             self.studio.pan(angle, speed)
         previous = None
         stable = 0
+        saw_running = False
         while time.monotonic() - start < 3:
+            running = self.studio.motor_running()
+            saw_running |= running is True
             frame = self.extract(self.studio.frame())
             delta = displacement(self.home, frame)
             if delta is not None:
                 delta = delta * self.scale
-            if delta is None or abs((delta - self.position)[int(tilt)]) < 10:
+            if running is True or delta is None or abs((delta - self.position)[int(tilt)]) < 10:
                 stable, previous = 0, None
                 continue
             if previous is not None and np.linalg.norm(delta - previous) < 3:
@@ -50,7 +55,10 @@ class Rig:
             else:
                 stable = 0
             previous = delta
-            if stable >= 2:
+            # A false status before the motor starts is not an end signal.
+            # Require two visually stable frames after a confirmed stop, three otherwise.
+            confirmed_stop = saw_running and running is False
+            if stable >= (1 if confirmed_stop else 2):
                 self.position = delta
                 print(f"  image shift {delta[0]:+.0f}, {delta[1]:+.0f} px after {time.monotonic()-start:.2f}s")
                 return frame

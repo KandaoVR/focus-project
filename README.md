@@ -35,11 +35,11 @@ The first two commands print the choreography offline. Edit [actions.py](focus/a
 
 | Action | After looking away for one second |
 | --- | --- |
-| `double-take` | Peek halfway, flinch back, then slowly give in. |
-| `busy` | Inspect the desk, look up, then sneak back. |
-| `who-me` | Stare, shake no, settle into an innocent pose. |
-| `dare` | Swing past the subject and ease back into eye contact. |
-| `classic` | Repeat the original single peek. |
+| `double-take` | Peek most of the way back, flinch away, then slowly give in. |
+| `busy` | Look down first, inspect the corner, then look up and slide back. |
+| `who-me` | Avert the eyes, sweep across twice, then settle. |
+| `dare` | Look up, tip forward into a stare, then raise the chin. |
+| `classic` | One wider look away and a slow return. |
 
 | Command after `uv run python -m focus` | Behavior |
 | --- | --- |
@@ -54,6 +54,10 @@ The app has no always-on daemon. Set meeting mode before a direct webcam call. S
 ## Optional voice on macOS
 
 In an interactive shell with SONIOX_API_KEY and OPENAI_API_KEY_9061 exported, run `uv run --extra voice python -m focus follow --voice --speak`. The three-second cue sends microphone audio to [Soniox](https://docs.soniox.com/api-reference/stt/websocket-api). Say “look at me” or “看我” to start the selected routine, “meeting” or “开会” to lock. There is no continuous voice stop. Use Ctrl-C mid-take. With `--speak`, [OpenAI](https://developers.openai.com/api/docs/guides/text) receives a fixed prompt for one short excuse and macOS say voices the reply. The voice is synthetic. Camera frames and names stay out of those requests. Each flag works independently.
+
+## Mirror calibration
+
+The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mirror calibration](docs/rehearsal.md#mirror-calibration) compares the motor signal to the preview and a reflected lens. The wider choreography is provisional until this hardware check passes.
 
 ## Development
 

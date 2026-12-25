@@ -66,7 +66,7 @@ class CueTests(unittest.TestCase):
         self.actor.detect = MagicMock(return_value=None)
         with self.assertRaisesRegex(RuntimeError, "Skipping peek"):
             self.actor.rehearse()
-        rig.return_value.move.assert_called_once_with(-8,48)
+        rig.return_value.move.assert_called_once_with(-12,50)
 
     def test_room_match_ignores_moving_subject(self):
         rng = np.random.default_rng(14)
@@ -112,6 +112,6 @@ class CueTests(unittest.TestCase):
         self.actor.detector.detect.side_effect = [(1, [row]) for row in rows]
         with patch("time.monotonic", side_effect=lambda: now):
             self.actor.rehearse(action="classic")
-        self.assertEqual([(a,s) for _,a,s in pans], [(-8,48),(8,18)])
+        self.assertEqual([(a,s) for _,a,s in pans], [(-12,50),(12,12)])
         # One late frame + three stable frames + at least one full second.
         self.assertGreaterEqual(pans[1][0]-pans[0][0], 1.8 - 1e-6)

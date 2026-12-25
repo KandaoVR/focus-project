@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Focus · Gesture study</title>
+<style>
+*{box-sizing:border-box}body{background:#0d171b;color:#faf7ee;font:16px system-ui;margin:0}main{max-width:1030px;margin:auto;padding:24px}#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}h1{font-size:clamp(1.5rem,4vw,2.75rem);letter-spacing:-.05em;margin:10px 0 8px;line-height:1.05}small{color:#c2fa73;font-weight:650;letter-spacing:.14em}p{color:#c2cbcf;line-height:1.42;font-size:14px;margin:12px 0 20px}section{align-self:center;padding:12px}figure{margin:0;background:#1a2a2f;border-radius:14px;overflow:hidden}img{width:100%;aspect-ratio:420/380;display:block}figcaption{padding:11px 15px;font-weight:600;display:flex;align-items:center;gap:10px}button{font:inherit;font-weight:600;color:#112126;background:#c2fa73;padding:8px 16px;border:0;border-radius:24px;cursor:pointer}footer{display:flex;align-items:center;gap:16px;margin:18px 0}input{width:100%;accent-color:#c2fa73}output{white-space:nowrap;font-variant-numeric:tabular-nums}@media(max-width:730px){#grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}main{padding:12px}section{grid-column:span 2;padding:6px}p{margin-bottom:4px}figcaption{font-size:14px;padding:8px}}
+</style>
+<main><div id="grid"><section><small>PROJECT FOCUS</small><h1>Five ways to get caught</h1><p>Blender study with estimated timing. Angles follow the new gesture commands. Hardware validation pending.</p></section></div>
+<footer><button id="play">Pause</button><input type="range" aria-label="Time" min="0" value="0"><output></output></footer></main>
+<script>
+const tracks=/*FRAMES*/, assets=/*IMAGES*/;
+const cache={}, cards=[], titles=['Classic','Double take','Who, me?','Busy','Dare'];
+const play=document.querySelector('button'),range=document.querySelector('input'),clock=document.querySelector('output');
+for(const [name,bytes] of Object.entries(assets)){
+ const image=new Image(); image.src='data:image/jpeg;base64,'+bytes; cache[name]=image;
+}
+for(const [i,frames] of Object.values(tracks).entries()){
+ const card=document.createElement('figure');
+ card.innerHTML='<img alt="'+titles[i]+'"><figcaption><small>0'+(i+1)+'</small>'+titles[i]+'</figcaption>';
+ document.querySelector('#grid').append(card);cards.push([card.querySelector('img'),frames]);
+}
+let frame=0,active=!matchMedia('(prefers-reduced-motion: reduce)').matches,time=performance.now();
+const length=Math.max(...cards.map(([,t])=>t.length))+18;range.max=length-1;
+function draw(){
+ for(const [img,t] of cards){const src=cache[t[Math.min(t.length-1,frame)]].src;if(img.src!==src)img.src=src}
+ range.value=frame;clock.value=(frame/24).toFixed(2)+' s';play.textContent=active?'Pause':'Play';
+}
+play.onclick=()=>{active=!active;time=performance.now();draw()};
+range.oninput=()=>{active=false;frame=+range.value;draw()};
+function tick(now){if(active&&now-time>=1000/24){let n=Math.floor((now-time)*24/1000);time+=n*1000/24;frame=(frame+n)%length;draw()}requestAnimationFrame(tick)}
+draw();requestAnimationFrame(tick)
+</script>
+</html>

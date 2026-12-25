@@ -16,15 +16,15 @@ All positions are relative image measurements. Lens crop, platform tracking, sub
 
 ## Caught
 
-Replay the original desk test with `uv run python -m focus caught --cue --left --action classic`. Omit `--action classic` for the new double take. The optional cue plays through macOS speech while the detector watches. It uses no microphone, network or API key. Look at the screen until the cue asks you to turn, then face the physical lens for five seconds. For silent filming omit `--cue`.
+Replay the single-peek variant of the desk test with `uv run python -m focus caught --cue --left --action classic`. Omit `--action classic` for the new double take. The optional cue plays through macOS speech while the detector watches. It uses no microphone, network or API key. Look at the screen until the cue asks you to turn, then face the physical lens for five seconds. For silent filming omit `--cue`.
 
 Use `uv run python -m focus status` first. With preview active and a clear gimbal, run `uv run python -m focus caught`. This take uses live previews and can move both axes. Start with one face visible. Look slightly to the side while keeping both eyes visible. Move across the frame, slow down, then turn toward the lens when the console prints “Watching”. The cue window lasts up to 18 seconds. Use Ctrl-C to end it early.
 
 The detector looks for the nose to shift off the midpoint between the eyes for two observations and back toward center for two more. Looking straight at Focus from the outset should leave it waiting. The score estimates head orientation only. Lighting, framing and the angle of the camera can change it.
 
-The follow phase allows up to 12° cumulative horizontal movement. Focus turns 8° away from the last follow direction, waits for a stable image, holds for at least one second, then returns at lower speed and refines centering. Use `--left` to mirror the default side when no follow pan is needed. If the face disappears at the end of the hold, the peek is suppressed. Check framing in Studio after an aborted take. An optional `--owner` check requires a locally enrolled match before follow pans, before hiding and before peeking. These checks can add latency.
+The follow phase allows up to 12° cumulative horizontal movement. In the revised classic take Focus turns 12° away from the last follow direction, waits for a stable image, holds for at least one second, then returns at lower speed and refines centering. Use `--left` to mirror the default side when no follow pan is needed. If the face disappears at the end of the hold, the peek is suppressed. Check framing in Studio after an aborted take. An optional `--owner` check requires a locally enrolled match before follow pans, before hiding and before peeking. These checks can add latency.
 
-### Live hardware take
+### Live hardware take with original 8° choreography
 
 Focus Studio MCP v1.0.1 returned a 1280×720 preview. The first two visual prompts did not trigger the reaction. A local spoken cue elicited a clear turn, but the original full-frame feature matcher lost the reference during the 8° pan. A separate 5° test confirmed motion. The new matcher excludes an area around the detected head and torso in the reference frame, uses SIFT features and rejects inconsistent matches with a RANSAC homography. It estimates pixel shifts in the room, with no physical angle readout.
 
@@ -38,7 +38,7 @@ Focus Studio MCP v1.0.1 returned a 1280×720 preview. The first two visual promp
 
 The camera reported its original settings after the take, including AI tracking. These are measurements of a single take. The head cue does not measure gaze or prove a specific identity. Offline tests also cover a foreground moving in the opposite direction to the room.
 
-## Mischief rehearsals
+## Original mischief rehearsals
 
 Run `uv run python -m focus trick --action double-take --left` to perform immediately. Swap the action name to compare takes. All four were tested individually with the same visible subject, without waiting for a turn. The final image shift was measured against the initial room view before face recentering.
 
@@ -50,6 +50,25 @@ Run `uv run python -m focus trick --action double-take --left` to perform immedi
 | dare | 1.01 s | +5, 0 |
 
 For the Reel, let the first half-peek land. Start turning back just as Focus flinches. Let the final look linger before the punch-in. For a shorter edit pick classic. The four new reactions share the head-turn detector with classic and can also run on demand. Each validates its movement sequence and returns to nominal zero before face correction. A lost subject, meeting lock, or failed room match can interrupt a take off-center.
+
+## Mirror calibration
+
+The first replay was hard to read from outside. Image displacement proved that the view moved, but could not establish the visible gesture. In the original hardware tests an individual move took roughly 0.7–1.1 seconds to reach visual stability. The short holds were extra time on top of this. The new drafts use larger changes in pose, fewer reversals for the denial, and distinct first moves. Classic now pans 12°, Busy tilts down 9°, and Dare tilts up 7°. All individual steps remain within the previous 12° command limit. The nominal envelope is ±12° pan and ±9° tilt.
+
+With the reflection of the entire head and stationary base in view, keep the mirror still. Leave space around the reflection and include textured, fixed background detail. Use Studio manual framing and clear the gimbal. The probe does not need a person in frame. It commands two real moves. Do not run during a call.
+
+```sh
+uv run python -m focus status
+uv run python -m focus.mirror --angle 8 --speeds 48 18 --head 270 130 100 100
+```
+
+Replace the four example numbers with the left, top, width and height of a box centered on the reflected lens in a 640×360 preview. Leave room for the lens to move within the box. Try `--tilt --angle 5` separately. Compare the same angle at different speeds before changing choreography. The probe keeps frames in memory and prints only timing and offsets. It does not take control in privacy mode.
+
+* `motor_s` timestamps the observed running flag. Fast moves may fall between samples. A first false sample cannot confirm a completed move.
+* `frame_s` timestamps arrival, including device buffering and MCP transfer. `room_xy_px` estimates apparent scene motion. `lens_xy_px` tracks the central lens patch after compensating for the room via a homography. A dash means the measurement was unavailable. Check the lens crop manually if patch matches are unreliable. This is not an encoder angle or a measure of physical onset alone.
+* Gesture playback now checks for an already active motor before each scripted command. If it observes running followed by stopped, it requires two stable preview samples after stop. Otherwise it retains the three-sample check. Bench-test both behaviors. The mirror offset estimator passed an offline test with a known scene shift and independent lens motion. The new physical choreography still needs verification.
+
+For a visual study, after creating the Blender scene run `uv run --no-project --python 3.13 --with bpy==5.2.6 python reel/gestures.py`. Open `reel/renders/gestures.html` and scrub all five tracks together. The rendered angles follow the commands. Playback timing is illustrative. The study uses the original Blender model and no camera footage.
 
 ## Next experiments, in order
 

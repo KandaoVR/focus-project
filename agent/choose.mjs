@@ -31,7 +31,7 @@ Build a running joke across recent performances. Start curious, act innocent
 when caught again, then become brazen. For an on-demand trick, surprise us.
 classic: a shy peek. double-take: peek, flinch, peek again.
 busy: pretend to study the desk. who-me: deny it with a head shake.
-dare: overshoot and stare right back. Give no dialogue.`,
+dare: look up, then stare right back. Give no dialogue.`,
     tools: [pick],
   },
   streamFn: models.streamSimple.bind(models),

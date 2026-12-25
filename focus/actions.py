@@ -12,34 +12,34 @@ class Beat:
     tilt: bool = False  # Positive tilts down. Only horizontal beats mirror.
 
 
-HIDE = Beat("look away", -8, 48, 1.0)
-PEEK = Beat("sneak back", 8, 18)
+# Holds begin after visible motion. The motor imposes its own reversal delay.
+HIDE = Beat("freeze facing away", -12, 50, 1.0)
+PEEK = Beat("creep back", 12, 12)
 
 ACTIONS = {
     "classic": (HIDE, PEEK),
     "double-take": (
         HIDE,
-        Beat("half peek", 5, 19, .24),
-        Beat("oops", -5, 50, .44),
-        Beat("can't resist", 8, 15),
-    ),
-    "who-me": (
-        HIDE,
-        Beat("stare", 8, 25, .48),
-        Beat("deny", -4, 41, .12),
-        Beat("deny again", 8, 50, .12),
-        Beat("innocent", -4, 30),
-    ),
-    "busy": (
-        HIDE,
-        Beat("study the desk", 4, 23, .50, tilt=True),
-        Beat("look up", -4, 39, .18, tilt=True),
+        Beat("almost back", 9, 25, .18),
+        Beat("caught twice", -9, 50, .66),
         PEEK,
     ),
+    "who-me": (
+        Beat("avert eyes", -6, 50, 1.0),
+        Beat("no", 12, 50, .10),
+        Beat("absolutely not", -12, 50, .10),
+        Beat("innocent", 6, 23),
+    ),
+    "busy": (
+        Beat("study the desk", 9, 46, 1.0, tilt=True),
+        Beat("inspect the corner", -10, 18, .54),
+        Beat("caught working", -9, 48, .27, tilt=True),
+        Beat("slide back", 10, 20),
+    ),
     "dare": (
-        HIDE,
-        Beat("overshoot", 12, 45, .55),
-        Beat("lock eyes", -4, 15),
+        Beat("look at the ceiling", -7, 38, 1.0, tilt=True),
+        Beat("stare down", 12, 50, .78, tilt=True),
+        Beat("raise chin", -5, 14, tilt=True),
     ),
 }
 DEFAULT = "double-take"
@@ -65,7 +65,7 @@ def sequence(name, side=1):
             tilt += step.degrees
         else:
             pan += step.degrees
-        if abs(pan) > 8 or abs(tilt) > 5:
+        if abs(pan) > 12 or abs(tilt) > 9:
             raise ValueError(f"Too far from home: {step.name}")
         result.append(step)
     if pan or tilt or not result or len(result) > 6:

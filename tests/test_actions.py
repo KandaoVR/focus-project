@@ -26,7 +26,7 @@ class ActionTests(unittest.TestCase):
 
     def test_reject_bad_path(self):
         for bad in [(Beat("drift", 2, 30),),
-                    (Beat("far", 9, 30), Beat("return", -9, 30)),
+                    (Beat("far", 9, 30), Beat("further", 4, 30), Beat("return", -9, 30), Beat("finish", -4, 30)),
                     (Beat("fast", 5, 51), Beat("return", -5, 30))]:
             with patch.dict(ACTIONS, {"bad": bad}), self.assertRaises(ValueError):
                 sequence("bad")
@@ -59,6 +59,6 @@ class ActionTests(unittest.TestCase):
         self.actor.center = MagicMock()
         self.actor.rehearse()
         self.assertEqual([call.args for call in rig.return_value.move.call_args_list],
-                         [(-8,48),(5,19),(-5,50),(8,15)])
+                         [(-12,50),(9,25),(-9,50),(12,12)])
         rig.return_value.check_home.assert_called_once()
         self.actor.center.assert_called_once_with(limit=2)

@@ -113,6 +113,14 @@ class Studio:
             time.sleep(.04)
         raise TimeoutError(name)
 
+    def motor_running(self):
+        if not hasattr(self, "_has_motor_status"):
+            tools = self.rpc("tools/list", {})["tools"]
+            self._has_motor_status = any(tool["name"] == "get_gimbal_status" for tool in tools)
+        if self._has_motor_status:
+            return self.call("get_gimbal_status")["running"]
+        return None
+
     def guard(self):
         status = self.call("get_device_status")
         check(status)
