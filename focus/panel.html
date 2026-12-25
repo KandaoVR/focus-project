@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Project Focus</title>
+<style>
+:root{--bg:#0c1f22;--card:#12292d;--line:#24454a;--ink:#f5ead2;--dim:#93aeb0;--lime:#b9ff5a;--coral:#ff8d62}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Avenir Next",system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:20px 16px;display:grid;gap:14px;grid-template-columns:1.6fr 1fr}
+header{grid-column:1/-1;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:26px;margin:0}
+#mode{color:var(--lime);font-size:19px}#stats{color:var(--dim);margin-left:auto;font-variant-numeric:tabular-nums}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+#view{position:relative;aspect-ratio:16/9}#view img,#view canvas{position:absolute;inset:0;width:100%;height:100%}
+#map{width:100%;height:auto;aspect-ratio:1080/300;display:block}.wide{grid-column:1/-1}
+#log{list-style:none;margin:0;padding:12px 16px;min-height:200px}#log li:last-child{color:var(--lime)}#log li{color:var(--dim);overflow-wrap:anywhere}
+#ear{padding:10px 16px;border-top:1px solid var(--line)}
+nav{display:flex;flex-wrap:wrap;gap:8px}button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:8px 15px;cursor:pointer}
+button:hover{border-color:var(--lime)}button:focus-visible{outline:2px solid var(--lime)}.stop{background:var(--coral);color:#26100a;border:0}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+</style>
+<main><header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span></header>
+<section id="view"><img id="cam" alt="What Focus sees"><canvas id="over" width="640" height="360"></canvas></section>
+<section><ul id="log"></ul><div id="ear"></div></section>
+<section class="wide"><canvas id="map" width="1080" height="300" role="img" aria-label="Map of the room in degrees"></canvas></section>
+<nav class="wide" id="nav"></nav></main>
+<script>
+const $=id=>document.getElementById(id),C={lime:'#b9ff5a',coral:'#ff8d62',dim:'#93aeb0',ink:'#f5ead2',line:'#24454a'}
+const act=(name,arg)=>fetch('/do',{method:'POST',body:JSON.stringify({name,arg})})
+for(const [t,n,c] of [['Stop','stop','stop'],['Meeting','meeting'],['Resume','resume'],['Look at me','look_me'],['Look around','look_around'],['Trick','trick'],['Dance','dance'],['Double take','double-take'],['Who, me?','who-me'],['Sleep','sleep']]){
+ const b=document.createElement('button');b.textContent=t;b.onclick=()=>act(n);if(c)b.className=c;$('nav').append(b)}
+const mark=document.createElement('button');mark.textContent='Remember this place…';mark.onclick=()=>{const n=prompt('Name this place');if(n)act('remember',n.trim().toLowerCase().slice(0,20))};$('nav').append(mark)
+function draw(s){
+ const o=$('over').getContext('2d');o.clearRect(0,0,640,360);o.font='600 15px Avenir Next, sans-serif'
+ for(const p of s.people)if(p.age<.4){const[x,y,w,h]=p.box;o.strokeStyle=o.fillStyle=p.looking?C.lime:C.coral;o.lineWidth=2.5;o.beginPath();o.roundRect(x,y,w,h,12);o.stroke();o.fillText((p.name||'person '+p.id)+(p.looking?' · looking':''),x,y-8)}
+ const m=$('map').getContext('2d'),W=1080,H=300,R=s.reach[0]+s.fov/2,X=a=>W/2+a/R*W/2,k=W/2/R,Y=b=>H/2+b*k
+ m.clearRect(0,0,W,H);m.font='13px Avenir Next, sans-serif'
+ const fw=s.fov*k,fh=fw*9/16
+ m.fillStyle='rgba(147,174,176,.06)';m.strokeStyle=C.line;for(const[a,b]of s.views){m.fillRect(X(a)-fw/2,Y(b)-fh/2,fw,fh);m.strokeRect(X(a)-3,Y(b)-3,6,6)}
+ m.strokeStyle=s.tracked?C.lime:C.coral;m.lineWidth=2;m.strokeRect(X(s.pose[0])-fw/2,Y(s.pose[1])-fh/2,fw,fh);m.lineWidth=1
+ m.fillStyle=C.dim;for(const[n,[a,b]]of Object.entries(s.places)){m.fillRect(X(a)-1,Y(b)-8,2,16);m.fillText(n,X(a)+6,Y(b)+18)}
+ for(const p of s.people){m.globalAlpha=Math.max(.2,1-p.age/20);m.fillStyle=p.looking?C.lime:C.coral;m.beginPath();m.arc(X(p.at[0]),Y(p.at[1]),8,0,7);m.fill();m.fillText(p.name||'person '+p.id,X(p.at[0])+13,Y(p.at[1])+5)}m.globalAlpha=1}
+async function tick(){try{const s=await(await fetch('/state')).json();$('mode').textContent=s.mode;if(s.pose){
+ $('stats').textContent=`${s.mood} · ${s.pose[0].toFixed(0)}°, ${s.pose[1].toFixed(0)}° · ${s.views.length} views · ${s.fps} fps`
+ $('log').replaceChildren(...s.log.map(([t,x])=>{const l=document.createElement('li');l.textContent=x;return l}))
+ $('ear').textContent=s.speaking?'Speaking…':s.ears==='off'?'Microphone off':`${s.ears}${s.hearing?' · '+s.hearing:''}`;draw(s)}
+ const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now()}catch{$('mode').textContent='not running'}setTimeout(tick,120)}
+tick()
+</script></html>

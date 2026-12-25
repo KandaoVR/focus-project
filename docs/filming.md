@@ -1,0 +1,81 @@
+# Reel 01 · Caught looking
+
+Two versions share one beat sheet. **All-Blender** is finished and ready to post. **You + Blender** uses your real walk-by with the real Focus, then cuts into the Blender punch-in and end card.
+
+| Time | Frames at 24 fps | What we see |
+| --- | --- | --- |
+| 0:00 | 1–50 | Focus on the desk, looking straight at us. Nothing moves. You enter behind. |
+| 0:02 | 51–84 | You pass. The head swings round and trails you. |
+| 0:03.5 | 85–96 | You slow down and turn your head. It snaps back to us. |
+| 0:04 | 97–120 | One second of innocence. |
+| 0:05 | 121–147 | It peeks, pauses, then commits to looking at you. |
+| 0:06 | 148–157 | Crash zoom. |
+| 0:06.5 | 158–288 | Slow orbit. It turns to the lens. “Project Focus”, then the GitHub address. |
+
+## All-Blender
+
+```sh
+cd reel
+./run.sh --draft --out renders/draft 1 66 93 110 141 200   # quick look, about a minute
+caffeinate -i ./run.sh --out renders/master 1-288          # about 50 minutes on an M4, resumes if stopped
+./finish.sh                                                # adds sound, writes renders/project-focus.mp4
+```
+
+Timing and poses are plain tables in [build.py](../reel/build.py). Delete the affected frames from `renders/master` after editing, or the old ones are kept. Beats in [sound.py](../reel/sound.py) use the same frame numbers.
+
+## You + Blender
+
+### Set up, ten minutes
+
+1. **Focus** at the desk edge nearest your path, lens towards the phone. Plain desk, screen off, nothing private in frame.
+2. **Phone** on a tripod about 2 m in front of Focus, at its height, upright, 1x lens, 4K at 24 or 30 fps. Focus sits in the left third and low. Lock exposure and focus with a long press.
+3. **Your path** starts beside the phone, out of shot, and goes *past* Focus on the right. Tape an X about 0.8 m from Focus and 45 degrees to its side. Focus must see your face, so angle your shoulders slightly towards it as you pass.
+4. **Light** your face from the phone's side. A window behind you hides it from the detector.
+5. Run it. No voice, no random behaviour, silent between takes:
+
+```sh
+uv run python -m focus alive --reel
+```
+
+It scans the room, comes home and holds still. The panel at http://localhost:8765 shows the stage: `innocent`, `follow`, `caught`, `cut`. Use a laptop outside the frame.
+
+### Each take
+
+| You | Focus |
+| --- | --- |
+| Start recording. Stay out of its view for three seconds. | Still, looking at the phone. |
+| Walk at half your normal speed, eyes ahead. | Waits until you are clearly passing, then follows. |
+| Slow down, stop on the X, count one. | Catches up. It needs about a second. |
+| Turn your **head** to the lens, shoulders later. | Snaps back to the phone, holds one second. |
+| Freeze. Raise an eyebrow. Do not look away. | Peeks, pauses, then looks at you. |
+| Hold that look for two seconds, then leave the frame. | Holds six seconds, goes home, re-arms. |
+
+Get three good takes, then a ten-second close-up of the head moving.
+
+### If a take misses
+
+- **It never follows.** Your face was hidden or too far away. Check the box on the panel. Come closer or add light.
+- **It hides too early.** You looked at it while walking. Fix your eyes on something ahead.
+- **It arrives late.** Walk slower. The head has about 0.4 s of delay and then turns at about 45 degrees a second.
+- **It loses the room.** Too little texture or light. Put a few objects in its view.
+
+### Cut it together
+
+Find the start of the walk and a point about a second after the second look. AirDrop the clip to the Mac, then:
+
+```sh
+./reel/finish.sh ~/Movies/take.mov 2.0 11.5     # start and end in seconds
+```
+
+This pushes in over your last half second and cuts to the Blender lens inside the blur. `FOCUS_X=0.35 FOCUS_Y=0.5` before the command aims the push at Focus, as fractions of the frame. The result is `reel/renders/project-focus-live.mp4`.
+
+## Post
+
+1. **Make the repository public first**, or change the address on the end card. It is private today, so viewers would get a 404.
+2. Send the file by AirDrop. Messaging apps recompress it.
+3. Post as a Reel with “Upload at highest quality” on. The title sits inside the safe area. Cover: the moment you two look at each other, around 0:05.5.
+4. All sound is synthesised here, so there is nothing to license. If you add music, keep it under 20% so the servo stays audible.
+
+> I bought a webcam. It has developed a personality.
+> When I look at it, it pretends it wasn't looking at me.
+> Project Focus · link on screen

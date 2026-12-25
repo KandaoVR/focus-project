@@ -1,0 +1,223 @@
+import random
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from focus.alive import MOVES, Alive, Brain
+from focus.calls import is_call
+from focus.people import People, Person
+from focus.slam import Map, bearing
+from focus.talk import Gate, addressed, command
+from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
+
+
+class SlamTests(unittest.TestCase):
+    def test_bearing_round_trip(self):
+        self.assertTrue(np.allclose(bearing([320, 180], [31, -8], 430), [31, -8]))
+
+    def test_maps_then_recovers_after_a_blind_jump(self):
+        room, m = Room(), Map()
+        for yaw in range(0, 41, 10):
+            self.assertTrue(m.update(room.view([yaw, 0])))
+            np.testing.assert_allclose(m.pose, [yaw, 0], atol=.6)
+        # Covered lens: fall back to the commanded pose, then relocalise from a wrong guess.
+        self.assertFalse(m.update(np.zeros((360, 640, 3), np.uint8), guess=[10, 0]))
+        for _ in range(3):
+            found = m.update(room.view([3, 5]), guess=[38, 0])
+        self.assertTrue(found)
+        np.testing.assert_allclose(m.pose, [3, 5], atol=.6)
+
+    def test_scale(self):
+        room, m = Room(focal=600), Map()
+        import cv2
+        views = [m.extract(cv2.cvtColor(room.view([a, 0]), cv2.COLOR_BGR2GRAY)) for a in (0, 10)]
+        self.assertTrue(m.calibrate(*views, 10))
+        self.assertAlmostEqual(m.focal, 600, delta=35)
+
+
+class WordTests(unittest.TestCase):
+    def test_commands(self):
+        for text, want in {
+            "Hey Focus, look at me!": ("look_me", None), "Focus, stop.": ("stop", None),
+            "Focus 看我": ("look_me", None), "开会了": ("meeting", None), "会开完了": ("resume", None),
+            "Focus, the meeting is over": ("resume", None), "Focus, look left": ("left", None),
+            "Focus, remember this as the door": ("remember", "door"),
+            "Focus, look at the door": ("look_place", "door"), "记住这里是门口": ("remember", "门口"),
+            "Focus, stop staring at me": ("look_away", None), "Focus, don't dance": None,
+            "Focus, how are you today": None, "别看我": ("look_away", None),
+        }.items():
+            self.assertEqual(command(text), want, text)
+        self.assertTrue(addressed("okay focus dance"))
+        self.assertFalse(addressed("the weather is nice"))
+
+    def test_gate_keeps_silence_local(self):
+        gate, rng = Gate(), np.random.default_rng(1)
+        block = lambda level: (rng.normal(0, level, 1600)).astype(np.int16).tobytes()
+        sent = sum(len(gate.feed(i*.1, block(60))[1]) for i in range(50))
+        self.assertEqual(sent, 0)
+        kinds = [gate.feed(5+i*.1, block(1500 if i < 8 else 60))[0] for i in range(20)]
+        self.assertEqual((kinds.count("start"), kinds.count("end")), (1, 1))
+        for i in range(10):
+            gate.feed(8+i*.1, block(60))
+        def bangs(levels):
+            gate = Gate()
+            return sum(bool(gate.feed(i*.1, block(v)) and gate.bang) for i, v in enumerate(levels))
+        self.assertEqual(bangs([60]*20 + [12000] + [60]*10), 1)
+        self.assertEqual(bangs([60]*20 + [9000]*8 + [60]*10), 0)
+
+    def test_calls(self):
+        self.assertTrue(is_call("us.zoom.xos", 5, me=1))
+        self.assertTrue(is_call("com.google.Chrome.helper", 5, me=1))
+        self.assertTrue(is_call("com.apple.FaceTime", 5, me=1))
+        for quiet in ("com.apple.CoreSpeech", "com.kandao.webcam-controller-app", ""):
+            self.assertFalse(is_call(quiet, 5, me=1))
+        self.assertFalse(is_call("us.zoom.xos", 1, me=1))
+
+
+class BrainTests(unittest.TestCase):
+    def setUp(self):
+        self.people = People(known={}, detector=Walker(None), recognizer=Recognizer())
+        self.brain = Brain(Map(), self.people, 0., rng=random.Random(1))
+
+    def person(self, at=(0, 0), **kw):
+        p = Person(len(self.people.tracks)+1, np.array(at, float), 1., np.array([0, 0, 60, 76]), 0., **kw)
+        self.people.tracks.append(p)
+        return p
+
+    def test_gestures_come_home_inside_the_envelope(self):
+        for name, beats in MOVES.items():
+            self.assertEqual(beats[-1][:2], (0, 0), name)
+            self.assertTrue(all(abs(p) <= 24 and abs(t) <= 9 and h <= 2.5 for p, t, h in beats), name)
+
+    def test_only_listens_when_spoken_to(self):
+        self.assertIsNone(self.brain.hear("let's go dance tonight with everyone", 0, 1, 1))
+        self.assertIsNone(self.brain.playing)
+        self.brain.hear("Focus, dance", 0, 1, 1)
+        self.assertEqual(self.brain.playing, "dance")
+
+    def test_voice_is_paired_with_the_moving_mouth(self):
+        quiet = self.person((-20, 0), talk=[(.5, .1)])
+        loud = self.person((20, 0), talk=[(.5, .9)])
+        self.brain.hear("Focus, look at me", 0, 1, 1)
+        np.testing.assert_allclose(self.brain.glance, loud.at)
+        self.assertIsNot(self.brain.focus, quiet.id)
+
+    def test_strangers_are_refused_but_can_always_stop_it(self):
+        self.people.known = {"friend": np.eye(3)}
+        self.person(votes={"stranger": 3}, looking=True, talk=[(.5, .9)])
+        self.brain.hear("Focus, dance", 0, 1, 1)
+        self.assertEqual(self.brain.playing, "shake")
+        self.assertEqual(self.brain.hear("stop", 0, 1, 1), "stop")
+        self.assertTrue(self.brain.frozen)
+        self.assertIsNone(self.brain.tick(2, False))
+
+    def test_recognition_needs_two_votes(self):
+        self.people.known = {"friend": np.array([[1., 0, 0]])}
+        face = np.float32([290, 142, 60, 76, 305, 170, 335, 170, 320, 185, 310, 200, 330, 200, .9])
+        for i in range(12):
+            self.people.update(np.zeros((360, 640, 3), np.uint8), [face], np.zeros(2), 430, i*.1)
+            if i < 4:
+                self.assertIsNone(self.people.tracks[0].name)
+        self.assertEqual(self.people.tracks[0].name, "friend")
+
+    def test_gets_bored_and_sleeps_alone(self):
+        t, seen = 0, set()
+        while t < 200:
+            t += .1
+            self.brain.tick(t, True)
+            seen.add(self.brain.playing)
+        self.assertTrue(self.brain.asleep)
+
+
+class _Simulated(unittest.TestCase):
+    """Real loop, real SLAM, pretend room. Time is faked so this runs fast."""
+
+    def app(self, **options):
+        self.now = 0.
+        clock = lambda: self.now
+        def sleep(s):
+            self.now += s
+        for target, new in (("focus.alive.time.monotonic", clock), ("focus.alive.time.sleep", sleep),
+                            ("focus.alive.MEETING", type("No", (), {"exists": lambda *_: False, "unlink": lambda *a, **k: None})()),
+                            ("builtins.print", lambda *a, **k: None)):
+            p = patch(target, new)
+            p.start()
+            self.addCleanup(p.stop)
+        self.studio = FakeStudio(clock, lambda: sleep(.08))
+        walker = Walker(self.studio)
+        with patch("focus.alive.People", lambda: People(known={}, detector=walker, recognizer=Recognizer())):
+            app = Alive(self.studio, watch_calls=False, **options)
+        app.wake()
+        app.brain.rng.seed(4)
+        # Waking calls its first 10 degree pan the start, so home must match the start pose.
+        np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
+        return app, walker
+
+    def step(self, app, seconds, each=lambda t: None):
+        trace, start = [], self.now
+        while self.now - start < seconds:
+            each(self.now - start)
+            app.tick()
+            trace.append((self.now, *self.studio.pose(), app.brain.stage))
+        return trace
+
+
+class ReelTake(_Simulated):
+    def test_the_reel(self):
+        app, walker = self.app(reel=True)
+        still = self.step(app, 3)
+        self.assertLess(max(abs(r[1]) for r in still[10:]), 3)
+
+        def walk(t):
+            walker.at = np.array([min(-28 + 22*t, 42), -6.])
+            walker.facing = t > 5.5
+        trace = self.step(app, 18, walk)
+        t = {}
+        for when, yaw, pitch, stage in trace:
+            t.setdefault(stage, when)
+        self.assertEqual([s for s in sorted(t, key=t.get)][:4], ["innocent", "follow", "caught", "cut"])
+        caught = [r for r in trace if r[3] == "caught"]
+        hidden = [r[0] for r in caught if abs(r[1]) < 4]
+        self.assertGreater(hidden[-1] - hidden[0], .9)      # innocent for a second
+        self.assertLess(hidden[-1] - hidden[0], 1.7)
+        self.assertGreater(caught[0][1], 30)                # was watching
+        self.assertGreater(caught[-1][1], 34)               # and looks again
+
+
+class MeetingTake(_Simulated):
+    def test_a_small_nod_really_moves(self):
+        app, _ = self.app()
+        app.brain.next_whim = 1e9
+        app.brain.play("nod", self.now)
+        tilt = [r[2] for r in self.step(app, 6)]
+        self.assertGreater(max(tilt), 4)
+        self.assertLess(abs(tilt[-1]), 3)
+
+    def test_meeting_hands_over_and_comes_back(self):
+        app, walker = self.app()
+        self.studio.status = dict(virtual_camera_enabled=True)
+        self.step(app, 1)
+        self.assertEqual((app.gate, self.studio.mode), ("meeting", "ai_tracking"))
+        mark = len(self.studio.log)
+        self.step(app, 5)
+        self.assertEqual({n for _, n, _ in self.studio.log[mark:]}, {"get_device_status"})
+        self.studio.status = {}
+        self.step(app, 3)
+        self.assertEqual(app.gate, "meeting")
+        self.step(app, 3)
+        self.assertEqual((app.gate, self.studio.mode), (None, "manual"))
+
+
+class TakeoverTake(_Simulated):
+    def test_a_hand_on_the_controls_wins(self):
+        app, _ = self.app()
+        self.studio.mode = "whiteboard"
+        mark = len(self.studio.log)
+        self.step(app, 8)
+        self.assertEqual(app.gate, "taken over")
+        self.assertNotIn("move_gimbal", [n for _, n, _ in self.studio.log[mark:]])
+
+
+if __name__ == "__main__":
+    unittest.main()

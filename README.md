@@ -1,6 +1,35 @@
 # Project Focus
 
-An expressive Kandao Focus rehearsal driven by the MCP server bundled with Focus Studio. [Live results, development plan and Blender shot guide](docs/rehearsal.md).
+A Kandao Focus that behaves like a cartoon lamp. It learns the room, follows you, listens, recognises you, gets bored, and pretends it was never staring. In a call it turns into a normal webcam.
+
+## Wake it up
+
+Start Focus Studio with the preview on and clear the space around the head. This **moves the camera**.
+
+```sh
+uv run python -m focus models                              # once
+uv run python -m focus alive                               # body only, no microphone
+uv run --extra voice python -m focus alive --voice --speak # ears and mouth
+```
+
+The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open http://localhost:8765 for the live map, the faces and a Stop button. Ctrl-C returns the camera to its previous settings.
+
+| Part | What it does |
+| --- | --- |
+| **Room** ([slam.py](focus/slam.py)) | On waking it looks around, measures its own scale and builds a map of the room in degrees. The motor reports no angle, so the map is the encoder. It recovers after blur, and starts over if someone moves it. Rotation only, no depth. |
+| **Ears** ([talk.py](focus/talk.py)) | “Hey Focus, look at me / look around / look left / dance / do a trick / stop staring / stop”. “Remember this as the door”, then “look at the door”. Chinese works too: 看我, 跳舞, 别看, 记住这里是门口, 停. Looking at the lens while you speak counts as saying its name. |
+| **Mouth** | Anything else you say to it gets a gesture first and one short line after. |
+| **Who** ([people.py](focus/people.py)) | A voice is paired with the face whose mouth moved. After `focus enroll --name you`, strangers get a head shake, though anyone can say stop. |
+| **Mischief** ([alive.py](focus/alive.py)) | Look back at it and it snaps away, waits a second, then peeks. It also gets curious, bored, startled and sleepy. `--mischief 0` to `1`. |
+| **Meetings** ([calls.py](focus/calls.py)) | When another app opens a microphone, or Studio's virtual camera is on, it stops performing and listening and hands over to Studio's own tracking. It returns four seconds after the call. “Meeting mode”, or `focus meeting`, does it by hand. |
+
+**What leaves this Mac.** With `--voice`, sound above the noise gate goes to Soniox, including nearby conversation. With `--voice` and an OpenAI key set, or with `--speak`, sentences addressed to Focus go to OpenAI. Frames, face vectors and enrolled names stay local. A call app that uses the camera without a microphone is not detected, so use meeting mode there. Face matching is a social cue, never a lock.
+
+**Make the reel:** [docs/filming.md](docs/filming.md). **Tests:** `uv run python -m tests`, no camera needed.
+
+# Rehearsal tools
+
+The single-take commands that came first. [Measurements and history](docs/rehearsal.md).
 
 ## Try the real camera
 
@@ -49,7 +78,7 @@ The first two commands print the choreography offline. Edit [actions.py](focus/a
 | `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
 | `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks during caught and trick |
 
-The app has no always-on daemon. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
+These single takes do not detect calls. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
 
 ## Optional voice on macOS
 
@@ -61,7 +90,7 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Development
 
-`uv run python -m unittest discover -s tests -v` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/preview.sh` builds a separate Blender timing study.
+`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh --draft --out renders/draft 1 88 110 200` renders quick Blender stills.
 
 ## Windows reference
 

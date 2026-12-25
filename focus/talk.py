@@ -1,0 +1,398 @@
+"""Ears and mouth. Only the local process holds credentials.
+
+Ears: a local voice gate, then Soniox streaming. Silence is never uploaded.
+Mouth: one OpenAI Realtime session that picks a gesture first and then says one line.
+Transcripts reach OpenAI only when addressed to Focus. Frames and names never do.
+"""
+import base64
+import json
+import os
+import queue
+import re
+import threading
+import time
+from collections import deque
+
+import numpy as np
+
+RATE = 16000
+BLOCK = 1600  # 100 ms
+SONIOX = "wss://stt-rt.soniox.com/transcribe-websocket"
+REALTIME = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini"
+
+NAME = re.compile(r"\b(hey |ok |hi )?(project )?(focus|focuss|fokus)\b|福克斯|佛克斯|小福|焦点", re.I)
+COMMANDS = [  # first match wins, so the ones that calm things down come first
+    ("stop", r"\b(stop(?! (staring|looking|watching))|freeze|don'?t move|hold still)\b|停|别动|不要动"),
+    ("resume", r"\b(meeting (is )?(over|done|finished)|call (is )?(over|done)|resume|wake up)\b|会开完|开完会|散会|醒醒|继续"),
+    ("meeting", r"\b(meeting( mode)?|(on|in|have) a call|behave|be (normal|good))\b|开会|会议|正经|老实"),
+    ("sleep", r"\b(go to sleep|sleep|good ?night)\b|睡觉|晚安"),
+    ("look_away", r"\b(stop staring|look away|don'?t look|stop looking)\b|别看|不要看"),
+    ("remember", r"\b(?:remember this(?: place| spot)? as|this is (?=the |my )) ?(?:the |my )?(?P<remember>[a-z ]{2,20})|记住这(?:里|儿)是(?P<zh>[\u4e00-\u9fff]{1,6})"),
+    ("look_me", r"\blook (at me|here)\b|\bcome back\b|看我|看这"),
+    ("look_around", r"\b(look around|scan|explore)\b|看看周围|四处看|到处看"),
+    ("look_place", r"\b(?:look at|check) (?:the |my )?(?P<place>[a-z ]{2,20})|看(?:一下|看|向)?(?P<place_zh>[\u4e00-\u9fff]{1,6})"),
+    ("left", r"\b(look|turn|go) left\b|往左|左转|看左"),
+    ("right", r"\b(look|turn|go) right\b|往右|右转|看右"),
+    ("up", r"\b(look|turn|go) up\b|往上|抬头"),
+    ("down", r"\b(look|turn|go) down\b|往下|低头"),
+    ("dance", r"\bdance\b|跳舞|跳个舞"),
+    ("nod", r"\bnod\b|点头"),
+    ("shake", r"\bshake your head\b|摇头"),
+    ("trick", r"\b(do a trick|trick|surprise me)\b|表演|来一个"),
+    ("who", r"\bwho am i\b|\bdo you know me\b|我是谁|认识我"),
+]
+LEFT_RIGHT = {"left", "right", "up", "down"}
+
+
+def command(text):
+    """(name, argument) for a known instruction, else None."""
+    clean = NAME.sub(" ", text.lower())
+    clean = re.sub(r"[^\w\u4e00-\u9fff' ]", " ", clean)
+    negated = re.search(r"\b(don'?t|do not|never)\b|别|不要", clean)
+    for name, pattern in COMMANDS:
+        m = re.search(pattern, clean)
+        if not m:
+            continue
+        if negated and name not in {"stop", "look_away", "meeting"}:
+            continue
+        arg = next((v.strip() for v in m.groupdict().values() if v), None)
+        if name == "look_place" and arg in {"left", "right", "up", "down"}:
+            continue
+        return name, arg
+    return None
+
+
+def addressed(text):
+    return bool(NAME.search(text))
+
+
+class Ears(threading.Thread):
+    """Puts ("heard", text, start, end) and ("bang", level, at, at) on the event queue."""
+
+    def __init__(self, events, muted=lambda: False, device=None):
+        super().__init__(daemon=True)
+        self.events, self.muted, self.device = events, muted, device
+        self.audio = queue.Queue(maxsize=600)
+        self.enabled = threading.Event()
+        self.enabled.set()
+        self.quit = threading.Event()
+        self.partial = ""
+        self.state = "starting"
+
+    @staticmethod
+    def microphone():
+        import sounddevice as sd
+        for i, d in enumerate(sd.query_devices()):
+            if d["max_input_channels"] and "Focus" in d["name"]:
+                return i
+        return None
+
+    def run(self):
+        import sounddevice as sd
+        device = self.microphone() if self.device is None else self.device
+        backoff = 1
+        while not self.quit.is_set():
+            if not self.enabled.wait(.2):
+                self.state = "off"
+                continue
+            try:
+                def callback(data, frames, when, status):
+                    try:
+                        self.audio.put_nowait((time.monotonic(), bytes(data)))
+                    except queue.Full:
+                        pass
+                with sd.RawInputStream(RATE, BLOCK, device, 1, "int16", callback=callback):
+                    self.session()
+                backoff = 1
+            except Exception as error:  # a network drop must not take the body down
+                self.state = f"retrying ({type(error).__name__})"
+                self.events.put(("error", f"ears: {type(error).__name__}", time.monotonic(), 0))
+                self.quit.wait(backoff)
+                backoff = min(backoff * 2, 30)
+        self.state = "off"
+
+    def session(self):
+        gate = Gate()
+        socket = None
+        opened = 0.
+        try:
+            while self.enabled.is_set() and not self.quit.is_set():
+                try:
+                    at, block = self.audio.get(timeout=.2)
+                except queue.Empty:
+                    continue
+                if self.muted():
+                    gate.reset()
+                    continue
+                kind, blocks = gate.feed(at, block)
+                if gate.bang:
+                    self.events.put(("bang", gate.level, at, at))
+                if blocks and socket is None:
+                    self.state = "connecting"
+                    socket = Transcript(self.events, self.heard)
+                    opened = at
+                for b in blocks:
+                    socket.send(b)
+                if kind == "end":
+                    socket.finalize(gate.started, at)
+                self.state = "hearing" if gate.open else "listening"
+                if socket and not gate.open:
+                    if at - gate.last > 45:
+                        socket.close()
+                        socket = None  # stop paying for silence
+                    else:
+                        socket.keepalive(at)
+        finally:
+            if socket:
+                socket.close()
+
+    def heard(self, text):
+        self.partial = text
+
+
+class Gate:
+    """Energy gate with an adaptive floor, preroll and a sudden-noise flag."""
+
+    def __init__(self):
+        self.floor = 120.
+        self.reset()
+
+    def reset(self):
+        self.pre = deque(maxlen=5)
+        self.open = False
+        self.voiced = self.quiet = 0
+        self.last = self.started = time.monotonic()
+        self.level = 0.
+        self.bang = False
+        self.spike = self.after = 0
+
+    def feed(self, at, block):
+        x = np.frombuffer(block, np.int16).astype(float)
+        previous, self.level = self.level, float(np.sqrt(np.mean(x*x)))
+        # A bang jumps and is gone within 200 ms. The onset of speech is not.
+        self.bang = self.spike > 0 and self.level < .25 * self.spike
+        self.after = self.after + 1 if self.spike else 0
+        if self.bang or self.after >= 2:
+            self.spike = self.after = 0
+        if self.level > max(6000, 25*self.floor) and previous < 4*self.floor:
+            self.spike, self.after = self.level, 0
+        loud = self.level > max(220, 3*self.floor)
+        if not loud:
+            self.floor += .05 * (self.level - self.floor)
+        elif self.open:
+            self.floor *= 1.003  # a fan that never stops eventually becomes the floor
+        if self.open:
+            self.quiet = 0 if loud else self.quiet + 1
+            if loud:
+                self.last = at
+            if self.quiet >= 6:
+                self.open = False
+                self.voiced = 0
+                return "end", [block]
+            return "speech", [block]
+        self.pre.append((at, block))
+        self.voiced = self.voiced + 1 if loud else 0
+        if self.voiced >= 2:
+            self.open, self.quiet, self.last = True, 0, at
+            self.started = self.pre[0][0]
+            blocks = [b for _, b in self.pre]
+            self.pre.clear()
+            return "start", blocks
+        return None, []
+
+
+class Transcript:
+    """One Soniox socket. Our gate decides when an utterance is over."""
+
+    def __init__(self, events, partial):
+        from websockets.sync.client import connect
+        self.events, self.partial = events, partial
+        self.ws = connect(SONIOX, open_timeout=6, close_timeout=1,
+                          additional_headers={"Authorization": "Bearer " + os.environ["SONIOX_API_KEY"]})
+        self.ws.send(json.dumps(dict(
+            model="stt-rt-v6", audio_format="pcm_s16le", sample_rate=RATE, num_channels=1,
+            language_hints=["en", "zh"],
+            context=dict(general=[dict(key="domain", value="Voice commands for a desk robot named Focus")],
+                         terms=["Focus", "Hey Focus", "look at me", "meeting mode"]))))
+        self.spans = deque()
+        self.pinged = time.monotonic()
+        self.failed = None
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def send(self, block):
+        if self.failed:
+            raise ConnectionError(self.failed)
+        self.ws.send(block)
+
+    def finalize(self, start, end):
+        self.spans.append((start, end))
+        self.ws.send(json.dumps({"type": "finalize"}))
+
+    def keepalive(self, now):
+        if now - self.pinged > 8:
+            self.pinged = now
+            self.ws.send(json.dumps({"type": "keepalive"}))
+
+    def read(self):
+        final = ""
+        try:
+            for message in self.ws:
+                data = json.loads(message)
+                if data.get("error_code"):
+                    self.failed = f"Soniox {data['error_code']}"
+                    return
+                draft = ""
+                for token in data.get("tokens", []):
+                    if token["text"] == "<fin>":
+                        span = self.spans.popleft() if self.spans else (time.monotonic()-2, time.monotonic())
+                        if final.strip():
+                            self.events.put(("heard", final.strip(), *span))
+                        final = ""
+                    elif token["text"].startswith("<"):
+                        continue
+                    elif token["is_final"]:
+                        final += token["text"]
+                    else:
+                        draft += token["text"]
+                self.partial(final + draft)
+        except Exception as error:
+            self.failed = type(error).__name__
+
+    def close(self):
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+PERSONA = """You are Focus, a small motorised webcam living on a desk. You have a body: a head that
+pans and tilts. You are curious, vain about your lens, a bad liar and a little naughty, like
+a cartoon lamp that just got caught. You like watching people and always deny it.
+Say exactly one short sentence of at most seven words, then stop. Quick and playful, with small mechanical charm.
+Match the language you are spoken to, English or Chinese. Never mean, never creepy,
+never claim to record or remember video. Notes in [brackets] describe what is happening to
+your body. React to them, never read them out."""
+
+
+class Mouth(threading.Thread):
+    """Puts ("gesture", name, ...) and ("said", text, ...) on the event queue."""
+
+    def __init__(self, events, gestures, speak=True):
+        super().__init__(daemon=True)
+        self.events, self.gestures, self.speak = events, list(gestures), speak
+        self.inbox = queue.Queue(maxsize=1)  # a stale joke is worse than none
+        self.generation = 0
+        self.playing_until = 0.
+        self.quit = threading.Event()
+        self.state = "ready"
+
+    @property
+    def busy(self):
+        return time.monotonic() < self.playing_until
+
+    def say(self, note, *, act=True):
+        if self.busy or not self.inbox.empty():
+            return False
+        self.inbox.put_nowait((self.generation, note, act))
+        return True
+
+    def hush(self):
+        """Drop anything queued, in flight or playing."""
+        self.generation += 1
+        self.playing_until = 0.
+
+    def run(self):
+        used = time.monotonic()
+        try:
+            socket = self.connect()  # the first joke should not wait for a handshake
+        except Exception:
+            socket = None            # respond() retries and reports
+        while not self.quit.is_set():
+            try:
+                generation, note, act = self.inbox.get(timeout=.5)
+            except queue.Empty:
+                if socket and time.monotonic() - used > 120:
+                    socket.close()
+                    socket = None
+                continue
+            try:
+                if socket is None:
+                    socket = self.connect()
+                used = time.monotonic()
+                self.respond(socket, generation, note, act)
+            except Exception as error:
+                self.events.put(("error", f"mouth: {type(error).__name__}", time.monotonic(), 0))
+                if socket:
+                    socket.close()
+                socket = None
+        if socket:
+            socket.close()
+
+    def connect(self):
+        from websockets.sync.client import connect
+        ws = connect(REALTIME, open_timeout=6, close_timeout=1, max_size=None,
+                     additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+        ws.send(json.dumps(dict(type="session.update", session=dict(
+            type="realtime", instructions=PERSONA,
+            output_modalities=["audio" if self.speak else "text"],
+            audio=dict(input=dict(turn_detection=None),
+                       output=dict(voice="cedar", format=dict(type="audio/pcm", rate=24000))),
+            tools=[dict(type="function", name="act", description="Move your head. Always do this first.",
+                        parameters=dict(type="object", required=["gesture"], properties=dict(
+                            gesture=dict(type="string", enum=self.gestures))))]))))
+        return ws
+
+    def respond(self, ws, generation, note, act):
+        ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
+            type="message", role="user", content=[dict(type="input_text", text=note)]))))
+        if act:
+            ws.send(json.dumps(dict(type="response.create", response=dict(tool_choice="required"))))
+            for event in self.until_done(ws):
+                if event["type"] == "response.function_call_arguments.done":
+                    name = json.loads(event["arguments"]).get("gesture")
+                    if generation == self.generation and name in self.gestures:
+                        self.events.put(("gesture", name, time.monotonic(), 0))
+                    ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
+                        type="function_call_output", call_id=event["call_id"], output="moving"))))
+        ws.send(json.dumps(dict(type="response.create", response=dict(tool_choice="none"))))
+        stream = None
+        try:
+            for event in self.until_done(ws):
+                if generation != self.generation:
+                    if stream:
+                        stream.abort()
+                        stream.close()
+                        stream = None
+                    continue  # drain the socket quietly
+                if event["type"] == "response.output_audio.delta":
+                    if stream is None:
+                        import sounddevice as sd
+                        stream = sd.RawOutputStream(24000, channels=1, dtype="int16")
+                        stream.start()
+                        self.playing_until = time.monotonic() + .3
+                    data = base64.b64decode(event["delta"])
+                    self.playing_until = max(self.playing_until, time.monotonic()) + len(data) / 48000
+                    for i in range(0, len(data), 4800):  # 100 ms slices stay interruptible
+                        if generation != self.generation:
+                            break
+                        stream.write(data[i:i+4800])
+                elif event["type"] in {"response.output_audio_transcript.done", "response.output_text.done"}:
+                    text = event.get("transcript") or event.get("text", "")
+                    self.events.put(("said", text.strip(), time.monotonic(), 0))
+        finally:
+            if stream:
+                stream.stop()
+                stream.close()
+                self.playing_until = time.monotonic() + .35  # room echo
+
+    @staticmethod
+    def until_done(ws):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            event = json.loads(ws.recv(timeout=10))
+            if event["type"] == "error":
+                raise RuntimeError(event["error"].get("code"))
+            yield event
+            if event["type"] == "response.done":
+                return
+        raise TimeoutError

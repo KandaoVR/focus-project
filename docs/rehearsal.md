@@ -77,20 +77,6 @@ For a visual study, after creating the Blender scene run `uv run --no-project --
 3. **One live story.** Check repeatability and measure the turn to first gimbal movement from a second camera. Test walking speed as a second cue. Compare the reactive take with the fixed timing of `peek`.
 4. **Personality and calls.** Try one unprompted glance on a familiar entrance, with a long cooldown. Compare a silent response with a short excuse. Keep explicit meeting mode. Studio recording and virtual camera flags miss direct camera use by other apps. Qualify automatic detection with Zoom, Meet and Teams before starting any background watcher.
 
-## Reel 01 · Caught looking
+## Reel
 
-Use the generated Blender scene as an editable timing rehearsal. The model is stylized using the [Kandao product page](https://www.kandaovr.com/focus) as reference. The animated passerby stands in for you. The exaggerated animation angles make the silhouette readable. Keep the physical rig on its smaller limits.
-
-| Frames at 24 fps | Direction |
-| --- | --- |
-| 1–36 | Lock the filming camera in portrait. Desk at lower third. Focus looks straight at us. Let the room stay still. |
-| 37–74 | Walk left to right. Keep your eyes forward. Focus trails the movement by a beat. |
-| 75–95 | Slow your feet first, turn your head second. Focus whips back just before you make eye contact. |
-| 96–119 | Hold for exactly 24 frames. Let the silence do the work. |
-| 120–151 | Start walking again. Focus steals a second look. Catch it with just your eyes. |
-| 152–161 | Punch in on the lens. The filming camera supplies the zoom. |
-| 162–240 | Ease into the orbit. Hold “Project Focus” and “github.com/initialneil/focus-project” legibly. The repository is private. Resolve public access or change the card before posting. |
-
-For an actual take, shoot a locked clean plate, a walk-by, and a close-up of the real gimbal from the same side. Lock exposure and focus. Clap once at the start of each take. Keep the laptop display and private details out of frame. For a solo shoot, run the timed peek after calibration and use the first movement as the cue to turn. Repeat with the cheeky shake as a separate insert. The face view from Focus is for control. The second camera records the performance.
-
-Run `./reel/preview.sh` from the project root with uv and FFmpeg. This creates `reel/renders/Project Focus.blend` and a silent 432×768 timing preview, 10 seconds, 24 fps with alternate poses held for two frames outside the zoom. The build script regenerates the scene. Save manual edits under a different name. In Blender, switch the render scale from 40% to 100%, raise Cycles samples from 4 to 64 or higher, and render every frame into a fresh folder for a 1080×1920 master. For a live composite, replace the stand-in with your keyed walk-by behind the desk layer. Check the title on a phone before posting.
+The shot list, filming guide and render steps moved to [filming.md](filming.md).

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from focus.actions import ACTIONS, Beat, choose, sequence
 from focus.caught import Caught
-from test_caught import face
+from tests.test_caught import face
 
 
 class ActionTests(unittest.TestCase):
