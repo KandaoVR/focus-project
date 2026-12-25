@@ -69,6 +69,9 @@ def addressed(text):
 class Ears(threading.Thread):
     """Puts ("heard", text, start, end) and ("bang", level, at, at) on the event queue."""
 
+    level = 0.
+    tap = staticmethod(lambda kind, at, value: None)  # the feedback recorder listens here
+
     def __init__(self, events, muted=lambda: False, device=None):
         super().__init__(daemon=True)
         self.events, self.muted, self.device = events, muted, device
@@ -121,10 +124,12 @@ class Ears(threading.Thread):
                     at, block = self.audio.get(timeout=.2)
                 except queue.Empty:
                     continue
+                self.tap("mic", at - BLOCK / RATE, block)
                 if self.muted():
                     gate.reset()
                     continue
                 kind, blocks = gate.feed(at, block)
+                self.level = gate.level
                 if gate.bang:
                     self.events.put(("bang", gate.level, at, at))
                 if blocks and socket is None:
@@ -176,7 +181,7 @@ class Gate:
             self.spike = self.after = 0
         if self.level > max(6000, 25*self.floor) and previous < 4*self.floor:
             self.spike, self.after = self.level, 0
-        loud = self.level > max(220, 3*self.floor)
+        loud = self.level > max(150, 2.2*self.floor)  # the Focus mic is quiet, about 130 RMS in an idle room
         if not loud:
             self.floor += .05 * (self.level - self.floor)
         elif self.open:
@@ -277,6 +282,8 @@ your body. React to them, never read them out."""
 class Mouth(threading.Thread):
     """Puts ("gesture", name, ...) and ("said", text, ...) on the event queue."""
 
+    tap = staticmethod(lambda kind, at, value: None)
+
     def __init__(self, events, gestures, speak=True):
         super().__init__(daemon=True)
         self.events, self.gestures, self.speak = events, list(gestures), speak
@@ -375,6 +382,7 @@ class Mouth(threading.Thread):
                     for i in range(0, len(data), 4800):  # 100 ms slices stay interruptible
                         if generation != self.generation:
                             break
+                        self.tap("voice", time.monotonic(), data[i:i+4800])
                         stream.write(data[i:i+4800])
                 elif event["type"] in {"response.output_audio_transcript.done", "response.output_text.done"}:
                     text = event.get("transcript") or event.get("text", "")

@@ -12,20 +12,27 @@ section{background:var(--card);border:1px solid var(--line);border-radius:14px;o
 #log{list-style:none;margin:0;padding:12px 16px;min-height:200px}#log li:last-child{color:var(--lime)}#log li{color:var(--dim);overflow-wrap:anywhere}
 #ear{padding:10px 16px;border-top:1px solid var(--line)}
 nav{display:flex;flex-wrap:wrap;gap:8px}button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:8px 15px;cursor:pointer}
-button:hover{border-color:var(--lime)}button:focus-visible{outline:2px solid var(--lime)}.stop{background:var(--coral);color:#26100a;border:0}
+button:hover{border-color:var(--lime)}button:focus-visible{outline:2px solid var(--lime)}#fb{padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}#fbs{color:var(--dim)}#fbo{display:flex;gap:8px;flex:1 1 100%;flex-wrap:wrap}#fbo[hidden]{display:none}textarea{flex:1 1 320px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;resize:vertical}#send{background:var(--lime);color:#14230a;border:0}#rec i{display:inline-block;width:11px;height:11px;border-radius:50%;background:#ff5247;margin-right:8px}#fb.on{border-color:#ff5247}#fb.on #rec{display:none}
+.stop{background:var(--coral);color:#26100a;border:0}
 @media(max-width:760px){main{grid-template-columns:1fr}}
 </style>
 <main><header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span></header>
 <section id="view"><img id="cam" alt="What Focus sees"><canvas id="over" width="640" height="360"></canvas></section>
 <section><ul id="log"></ul><div id="ear"></div></section>
 <section class="wide"><canvas id="map" width="1080" height="300" role="img" aria-label="Map of the room in degrees"></canvas></section>
-<nav class="wide" id="nav"></nav></main>
+<nav class="wide" id="nav"></nav>
+<section class="wide" id="fb"><button id="rec"><i></i>Record feedback</button><span id="fbs" role="status">Saves video, sound and logs on this Mac.</span>
+<div id="fbo" hidden><textarea id="note" rows="2" maxlength="3000" placeholder="What felt off? Optional, you can also just say it" aria-label="Feedback note"></textarea><button id="send">Send feedback</button><button id="drop">Cancel</button></div></section></main>
 <script>
 const $=id=>document.getElementById(id),C={lime:'#b9ff5a',coral:'#ff8d62',dim:'#93aeb0',ink:'#f5ead2',line:'#24454a'}
 const act=(name,arg)=>fetch('/do',{method:'POST',body:JSON.stringify({name,arg})})
 for(const [t,n,c] of [['Stop','stop','stop'],['Meeting','meeting'],['Resume','resume'],['Look at me','look_me'],['Look around','look_around'],['Trick','trick'],['Dance','dance'],['Double take','double-take'],['Who, me?','who-me'],['Sleep','sleep']]){
  const b=document.createElement('button');b.textContent=t;b.onclick=()=>act(n);if(c)b.className=c;$('nav').append(b)}
 const mark=document.createElement('button');mark.textContent='Remember this place…';mark.onclick=()=>{const n=prompt('Name this place');if(n)act('remember',n.trim().toLowerCase().slice(0,20))};$('nav').append(mark)
+const fb=action=>fetch('/feedback',{method:'POST',body:JSON.stringify({action,note:$('note').value})})
+$('rec').onclick=()=>{$('note').value='';fb('start')};$('send').onclick=()=>fb('send');$('drop').onclick=()=>fb('cancel')
+function rec(r,mode){$('fb').classList.toggle('on',r.on);$('fbo').hidden=!r.on;$('rec').disabled=r.saving||mode==='meeting'
+ $('fbs').textContent=r.on?`● Recording ${Math.floor(r.seconds/60)}:${String(r.seconds%60).padStart(2,'0')}${r.seconds>=r.limit?' · full, send or cancel':''}`:r.saving?'Saving…':r.last||'Saves video, sound and logs on this Mac.'}
 function draw(s){
  const o=$('over').getContext('2d');o.clearRect(0,0,640,360);o.font='600 15px Avenir Next, sans-serif'
  for(const p of s.people)if(p.age<.4){const[x,y,w,h]=p.box;o.strokeStyle=o.fillStyle=p.looking?C.lime:C.coral;o.lineWidth=2.5;o.beginPath();o.roundRect(x,y,w,h,12);o.stroke();o.fillText((p.name||'person '+p.id)+(p.looking?' · looking':''),x,y-8)}
@@ -39,7 +46,7 @@ function draw(s){
 async function tick(){try{const s=await(await fetch('/state')).json();$('mode').textContent=s.mode;if(s.pose){
  $('stats').textContent=`${s.mood} · ${s.pose[0].toFixed(0)}°, ${s.pose[1].toFixed(0)}° · ${s.views.length} views · ${s.fps} fps`
  $('log').replaceChildren(...s.log.map(([t,x])=>{const l=document.createElement('li');l.textContent=x;return l}))
- $('ear').textContent=s.speaking?'Speaking…':s.ears==='off'?'Microphone off':`${s.ears}${s.hearing?' · '+s.hearing:''}`;draw(s)}
+ $('ear').textContent=s.speaking?'Speaking…':s.ears==='off'?'Microphone off':`${s.ears}${s.hearing?' · '+s.hearing:''} · mic level ${s.mic}`;rec(s.recording,s.mode);draw(s)}
  const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now()}catch{$('mode').textContent='not running'}setTimeout(tick,120)}
 tick()
 </script></html>

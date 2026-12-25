@@ -52,11 +52,17 @@ def serve(app, port=8765):
             self.reply(b"{}", code=404)
 
         def do_POST(self):
-            if not self.trusted() or self.path != "/do":
+            if not self.trusted() or self.path not in {"/do", "/feedback"}:
                 return self.reply(b"{}", code=403)
             try:
-                size = min(int(self.headers.get("Content-Length", 0)), 1000)
+                size = min(int(self.headers.get("Content-Length", 0)), 16000)
                 data = json.loads(self.rfile.read(size))
+                if self.path == "/feedback":
+                    action, note = data["action"], data.get("note", "")
+                    if action not in {"start", "send", "cancel"} or not isinstance(note, str):
+                        raise ValueError
+                    app.events.put(("feedback", (action, note[:3000]), time.monotonic(), 0))
+                    return self.reply(b"{}")
                 name, arg = data["name"], data.get("arg")
                 if name not in ALLOWED or not (arg is None or isinstance(arg, str) and 0 < len(arg) <= 20):
                     raise ValueError

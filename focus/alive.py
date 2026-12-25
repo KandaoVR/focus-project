@@ -18,6 +18,7 @@ import numpy as np
 
 from .actions import ACTIONS
 from .calls import Calls
+from .feedback import LIMIT, Recorder
 from .people import People
 from .slam import Map
 from .studio import MEETING, Studio
@@ -152,10 +153,12 @@ class Brain:
         self.last_company = now
         self.listening_until = 0.
         self.log = deque(maxlen=40)
+        self.watcher = lambda kind, now, text: None
         self.note(now, "awake")
 
     def note(self, now, text):
         self.log.append((now, text))
+        self.watcher("log", now, text)
         print(f"  {text}", flush=True)
 
     # Performing
@@ -237,6 +240,7 @@ class Brain:
         words = len(text.split()) + sum("\u4e00" <= c <= "\u9fff" for c in text) // 2
         urgent = found and found[0] in {"stop", "meeting"} and words <= 4
         if not (to_me or urgent):
+            self.note(now, "overhears something not meant for it")
             return None
         self.mood.bump(.15)
         self.last_company = now
@@ -443,6 +447,10 @@ class Alive:
         self.events = queue.Queue()
         self.mouth = Mouth(self.events, [g for g in MOVES if g != "classic"], speak) if speak or (ears and brain) else None
         self.ears = Ears(self.events, muted=lambda: bool(self.mouth and self.mouth.busy)) if ears else None
+        self.recorder = Recorder()
+        for part in (self.ears, self.mouth):
+            if part:
+                part.tap = self.recorder.add
         self.calls = Calls() if watch_calls else None
         self.options = dict(mischief=mischief, reel=reel)
         self.brain = None
@@ -607,6 +615,13 @@ class Alive:
                 kind, value, start, end = self.events.get_nowait()
             except queue.Empty:
                 return
+            if kind == "feedback":
+                self.feedback(*value, now)
+                continue
+            if kind in {"heard", "said", "bang", "gesture", "panel"}:
+                # Filed when spoken, not when the transcript arrived.
+                self.recorder.add({"heard": "you", "said": "focus"}.get(kind, kind), start,
+                                  f"{value!r}, transcribed {now - end:.1f} s after you finished" if kind == "heard" else repr(value))
             if kind == "error":
                 self.brain.note(now, value)
             elif kind == "said":
@@ -628,6 +643,15 @@ class Alive:
                 finally:
                     self.brain.say = think
                 self.change(mode, now)
+
+    def feedback(self, action, note, now):
+        if action == "start" and not self.gate:   # never during a call
+            self.recorder.start(now)
+            self.brain.watcher = self.recorder.add
+        elif action == "send":
+            self.recorder.send(now, note)
+        elif action == "cancel":
+            self.recorder.cancel()
 
     def change(self, mode, now):
         if mode == "stop":
@@ -661,6 +685,7 @@ class Alive:
         _, arrived = self.see(now, self.neck.expected(now), not moving)
         now = time.monotonic()
         self.neck.arrived(now)
+        self.recorder.add("frame", now, self.frame)
         self.moved_base(now, moving)
         target = self.brain.tick(now, self.on_target, arrived)
         self.on_target = False
@@ -668,6 +693,14 @@ class Alive:
             # A hold starts once the pose reads. The small second-axis trim overlaps it.
             near = self.neck.reads_as(target, now)
             self.on_target = self.neck.aim(target, now) or near
+        if self.recorder.on:
+            b = self.brain
+            self.recorder.add("state", now, dict(
+                pose=self.room.pose.round(1).tolist(), tracked=self.room.tracked, moving=self.neck.moving(now),
+                target=None if target is None else np.round(target, 1).tolist(), playing=b.playing, frozen=b.frozen,
+                people=[dict(id=p.id, name=p.name, at=p.at.round(1).tolist(), looking=p.looking)
+                        for p in self.people.visible(now)], fps=round(self.fps, 1),
+                mic=round(self.ears.level) if self.ears else None))
 
     on_target = False
 
@@ -707,6 +740,7 @@ class Alive:
                     thread.quit.set()
             if self.mouth:
                 self.mouth.hush()
+            self.recorder.cancel()  # unsent means unwanted
 
     def snapshot_state(self):
         """Plain data for the panel."""
@@ -725,6 +759,9 @@ class Alive:
                          age=round(now - p.seen, 1), box=[int(v) for v in p.box])
                     for p in list(self.people.tracks)],
             hearing=self.ears.partial if self.ears else None, ears=self.ears.state if self.ears else "off",
+            mic=round(self.ears.level) if self.ears else 0,
+            recording=dict(on=self.recorder.on, seconds=min(round(self.recorder.elapsed(now)), LIMIT),
+                           limit=LIMIT, saving=self.recorder.saving, last=self.recorder.last),
             speaking=bool(self.mouth and self.mouth.busy),
             log=[(round(t - now, 1), text) for t, text in list(b.log)[-12:]])
 

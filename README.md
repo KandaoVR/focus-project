@@ -25,6 +25,8 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 
 **What leaves this Mac.** With `--voice`, sound above the noise gate goes to Soniox, including nearby conversation. With `--voice` and an OpenAI key set, or with `--speak`, sentences addressed to Focus go to OpenAI. Frames, face vectors and enrolled names stay local. A call app that uses the camera without a microphone is not detected, so use meeting mode there. Face matching is a social cue, never a lock.
 
+**Show what felt wrong.** Press Record feedback on the panel, try it, then Send or Cancel. Send writes `recording.mp4`, `timeline.md`, `moments.jpg` and `states.jsonl` to a folder in `.local/feedback`. It includes the raw microphone, not only speech meant for Focus. Cancel deletes everything. Nothing is recorded during a call.
+
 **Make the reel:** [docs/filming.md](docs/filming.md). **Tests:** `uv run python -m tests`, no camera needed.
 
 # Rehearsal tools
