@@ -34,12 +34,6 @@ class SlamTests(unittest.TestCase):
         self.assertTrue(found)
         np.testing.assert_allclose(m.pose, [3, 5], atol=.6)
 
-    def test_scale(self):
-        room, m = Room(focal=600), Map()
-        import cv2
-        views = [m.extract(cv2.cvtColor(room.view([a, 0]), cv2.COLOR_BGR2GRAY)) for a in (0, 10)]
-        self.assertTrue(m.calibrate(*views, 10))
-        self.assertAlmostEqual(m.focal, 600, delta=35)
 
 
 class PanoramaTests(unittest.TestCase):

@@ -60,8 +60,9 @@ class Keyframe:
 
 
 class Map:
-    # 7.5 px per commanded degree on the bench at zoom 0. calibrate() refines it.
-    def __init__(self, focal=430., limit=40):
+    # The focal length that explains eight pairs of real views best. Asking the motor how far it
+    # turned gave 440 to 520, because it turns too far, and a map with a wrong scale loses itself.
+    def __init__(self, focal=410., limit=40):
         self.focal, self.limit = focal, limit
         self.reset()
 
@@ -108,7 +109,8 @@ class Map:
                 continue
             q, t = np.array(good).T
             pose, count = solve(k.rays[t], points[q], k.pose, self.focal)
-            if count >= max(10, .4 * len(good)):
+            # Out of focus only a tenth may agree, and still be right. By chance no more than a few ever do.
+            if count >= max(12, .1 * len(good)):
                 world.append(k.rays[t]); pixels.append(points[q])
                 if best is None or count > best[1]:
                     best = pose, count
@@ -149,17 +151,3 @@ class Map:
             self.pose, self.inliers = guess.copy(), 0
             self.matched = np.empty((0, 2))
         return self.tracked
-
-    def calibrate(self, before, after, degrees):
-        """Focal length from one known pan between two stationary frames."""
-        (a, da), (b, db) = before, after
-        good = self.match(Keyframe(None, None, da), db)
-        if len(good) < 15:
-            return False
-        q, t = np.array(good).T
-        dx = float(np.median(a[t][:, 0] - b[q][:, 0]))
-        focal = dx / np.tan(np.radians(degrees))
-        if not 250 < focal < 2500:
-            return False
-        self.focal = focal
-        return True

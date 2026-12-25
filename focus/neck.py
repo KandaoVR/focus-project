@@ -1,6 +1,7 @@
 """Pointing the head. Closed loop: the map says where we are, the motor only takes orders."""
 import numpy as np
 
+GAIN = .88     # ask for this much of a turn. The motor goes about 13% too far, measured against the room
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 
@@ -61,7 +62,7 @@ class Neck:
         # ponytail: cap one step at 45 degrees so vision checks long trips on the way
         degrees = float(np.clip(error[axis], -45, 45))
         way = (("left", "right"), ("up", "down"))[axis][degrees > 0]
-        self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees), 1),
+        self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
                          type="relative", speed=speed, timeout=4000)
         self.start, self.early = here.copy(), False
         self.end = self.start.copy()

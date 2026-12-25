@@ -5,9 +5,10 @@ import time
 import cv2
 import numpy as np
 
+from focus.neck import GAIN
 from focus.slam import project, rays, rotation
 
-FOCAL = 430.
+FOCAL = 410.
 
 
 def panorama(seed=3):
@@ -80,7 +81,7 @@ class FakeStudio:
             assert self.mode == "manual"
             self.a = self.pose()
             step = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}[args["direction"]]
-            self.b, self.t = self.a + np.array(step) * args["angle"], self.clock()
+            self.b, self.t = self.a + np.array(step) * args["angle"] / GAIN, self.clock()
         return {}
 
     def command(self, name, **args):

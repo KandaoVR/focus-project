@@ -22,7 +22,7 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
-from .neck import Neck
+from .neck import GAIN, Neck
 from .panorama import Panorama
 from .people import People
 from .slam import Map, bearing
@@ -34,6 +34,7 @@ from .wake import WAKE, Wake
 MODES = {"meeting", "resume", "focus", "spontaneous"}
 HEAD = LOCAL / "head.json"      # how far down it was left, for the next launch
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
+LOST = "Could not learn the room. Add light or texture in view and retry."
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
 
@@ -263,31 +264,23 @@ class Alive:
 
     def learn(self, span):
         print("Waking up · clear the space around the head", flush=True)
+        lifted = abs(self.slump[1]) > 2
         for axis in (1, 0):             # it dozed off looking at the desk
             if abs(self.slump[axis]) > 2:
                 self.move(-float(self.slump[axis]), axis)
             self.slump[axis] = 0
-        end = time.monotonic() + .6
+        # The lens was focused on the desk. Until it has refocused, measured 4 to 6 s, a picture matches nothing later.
+        end = time.monotonic() + (6 if lifted else .6)
         while time.monotonic() < end:
-            first = self.snapshot()
-        first = self.settle()
-        gray = cv2.cvtColor(first, cv2.COLOR_BGR2GRAY)
-        boxes = [f[:4] for f in self.people.detect(first)]
-        before = self.room.extract(gray, boxes)
+            self.heed()
+            self.snapshot()
+        self.settle()
         self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
         self.brain.things = self.things
         self.brain.remark = self.remark
-        # One known pan sets the scale, then the map starts from scratch.
-        self.neck.end = np.array([10., 0.])
-        self.move(10, 0)
-        second = self.settle()
-        after = self.room.extract(cv2.cvtColor(second, cv2.COLOR_BGR2GRAY),
-                                  [f[:4] for f in self.people.detect(second)])
-        good = before[1] is not None and after[1] is not None and self.room.calibrate(before, after, 10)
-        print(f"Scale · {'measured' if good else 'default'}, {np.tan(np.radians(1))*self.room.focal:.1f} px per degree")
         self.room.reset()
         self.panorama.__init__()
-        self.room.pose = self.neck.end.copy()
+        self.neck.end = np.zeros(2)
         self.see(time.monotonic(), self.neck.end)
         # Small steps outward so that every view overlaps the last one.
         for pan, tilt in [(0, 0), *[(a, 0) for a in range(-12, -span-1, -12)], (-14, -9), (14, -9),
@@ -295,14 +288,14 @@ class Alive:
             self.travel((pan, tilt))
         error = float(np.linalg.norm(self.room.pose))
         if len(self.room.frames) < 3 or not self.room.tracked:
-            raise RuntimeError("Could not learn the room. Add light or texture in view and retry.")
+            raise RuntimeError(LOST)
         print(f"Ready · {len(self.room.frames)} views mapped, back home within {error:.1f}°", flush=True)
         self.brain.next_whim = time.monotonic() + 10
         self.ready = True
 
     def move(self, degrees, axis):
         self.s.call("move_gimbal", direction=(("left", "right"), ("up", "down"))[axis][degrees > 0],
-                    angle=abs(degrees), type="relative", speed=60, timeout=4000)
+                    angle=round(abs(degrees) * GAIN, 1), type="relative", speed=60, timeout=4000)
         end = time.monotonic() + .55 + abs(degrees) / 38 + .15
         while time.monotonic() < end:
             time.sleep(.05)
@@ -333,6 +326,8 @@ class Alive:
         r = self.room
         print(f"  skipped view {target}: {'at' if r.tracked else 'lost near'} {r.pose.round(1)}, "
               f"{r.points} details, {r.inliers} matched, {len(r.frames)} views", flush=True)
+        if not r.tracked:               # standing still, it will not find itself again
+            raise RuntimeError(LOST)
 
     def say(self, note, act=False):
         """Unprompted lines. Never over somebody else."""
@@ -735,7 +730,7 @@ class Alive:
             elif self.leaving:          # left asleep, chin down. In a call Studio has moved it since
                 self.slump = self.neck.end.copy() if self.gate is None else np.zeros(2)
             elif self.brain.asleep and self.gate is None:
-                self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1], 1, 40)), 1),
+                self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1] * GAIN, 1, 40)), 1),
                             type="relative", speed=60, timeout=4000)
                 time.sleep(1.2)
             if self.gate != "disconnected":
