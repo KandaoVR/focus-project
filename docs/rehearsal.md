@@ -1,0 +1,40 @@
+# Project Focus · first take
+
+## What worked on the desk
+
+The camera initially pointed at the ceiling and the edge of a monitor. Three supervised relative down commands (12°, 20°, 18°) brought the face into view, with Studio AI tracking re-enabled between steps. These are observations, never use them as a startup preset.
+
+| Measurement | Result | Design choice |
+| --- | --- | --- |
+| 5° right, speed 20, 1280×720 preview | 42 ms to acknowledgement, visible shift by 419 ms, about −47 px horizontally at 620 ms | Look at successive frames before cueing the next beat |
+| 5° left return | About +5 px horizontally vs. home | Use a visual reference and allow for drift |
+| Startup scan, followed by two 8° glances | −68 and −69 px horizontally vs. home, final offset (+12, −5) | Keep a home view and two side views in memory |
+| Face rehearsal, 640×360 analysis | 8° glance, face at x = −80 px, corrected with 7° left, 3° left and 2° down | Measure again after every correction |
+| Double shake and reacquisition | Final face offset (−2, +3.7) px. 66 frames in 10.6 s including pauses | Use an asymmetric windup and smaller rebound |
+
+All positions are relative image measurements. Lens crop, platform tracking, subject motion and preview delay affect them. A pending operation can become succeeded while settled stays false. A failed take can leave the head off-center even if all camera settings are restored.
+
+## Next experiments, in order
+
+1. **Make the movement legible from outside.** Use a second camera. Compare the same glance with and without the −4°, +9°, −9°, +7°, −3° shake. Test a moving subject, backlight, a second face entering, and a lost face. Check whether a viewer can tell when Focus notices it has been caught.
+2. **Spatial context.** The fixed desk mount makes a small keyframe map useful. Replace the current horizontal pixel heuristic with a calibrated pan/tilt lookup. Match against all three views, mask the moving person, and reject a stale map if the base moves. Keep the home pose distinct from the last requested pose. This is a first step toward rotation-only localization, with no metric depth.
+3. **One live story.** Connect walking speed and a head turn to the hide cue. Wait one second from a visually stable home pose. Reacquire the same person, peek once, then enter a cooldown. The current timed peek and face-follow experiments are separate. The owner option checks an initial match only. For ongoing association, require fresh local matches and a recent voice cue, and abstain on multiple faces.
+4. **Personality and calls.** Try one unprompted glance on a familiar entrance, with a long cooldown. Compare a silent response with a short excuse. Keep explicit meeting mode. Studio recording and virtual camera flags miss direct camera use by other apps. Qualify automatic detection with Zoom, Meet and Teams before starting any background watcher.
+
+## Reel 01 · Caught looking
+
+Use the generated Blender scene as an editable timing rehearsal. The model is stylized using the [Kandao product page](https://www.kandaovr.com/focus) as reference. The animated passerby stands in for you. The exaggerated animation angles make the silhouette readable. Keep the physical rig on its smaller limits.
+
+| Frames at 24 fps | Direction |
+| --- | --- |
+| 1–36 | Lock the filming camera in portrait. Desk at lower third. Focus looks straight at us. Let the room stay still. |
+| 37–74 | Walk left to right. Keep your eyes forward. Focus trails the movement by a beat. |
+| 75–95 | Slow your feet first, turn your head second. Focus whips back just before you make eye contact. |
+| 96–119 | Hold for exactly 24 frames. Let the silence do the work. |
+| 120–151 | Start walking again. Focus steals a second look. Catch it with just your eyes. |
+| 152–161 | Punch in on the lens. The filming camera supplies the zoom. |
+| 162–240 | Ease into the orbit. Hold “Project Focus” and “github.com/initialneil/focus-project” legibly. The repository is private. Resolve public access or change the card before posting. |
+
+For an actual take, shoot a locked clean plate, a walk-by, and a close-up of the real gimbal from the same side. Lock exposure and focus. Clap once at the start of each take. Keep the laptop display and private details out of frame. For a solo shoot, run the timed peek after calibration and use the first movement as the cue to turn. Repeat with the cheeky shake as a separate insert. The face view from Focus is for control. The second camera records the performance.
+
+Run `./reel/preview.sh` from the project root with uv and FFmpeg. This creates `reel/renders/Project Focus.blend` and a silent 432×768 timing preview, 10 seconds, 24 fps with alternate poses held for two frames outside the zoom. The build script regenerates the scene. Save manual edits under a different name. In Blender, switch the render scale from 40% to 100%, raise Cycles samples from 4 to 64 or higher, and render every frame into a fresh folder for a 1080×1920 master. For a live composite, replace the stand-in with your keyed walk-by behind the desk layer. Check the title on a phone before posting.

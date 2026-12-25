@@ -1,0 +1,9 @@
+[project]
+name = "project-focus"
+version = "0.1.0"
+description = "A desk webcam with comic timing, driven by Kandao Focus Studio."
+requires-python = ">=3.12,<3.14"
+dependencies = ["numpy>=2", "opencv-python-headless>=4.10"]
+
+[project.optional-dependencies]
+voice = ["websockets>=15", "sounddevice>=0.5"]

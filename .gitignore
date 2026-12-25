@@ -9,3 +9,9 @@ node_modules/
 *.zip
 *.app/
 *.exe
+.local/
+renders/
+*.blend[0-9]*
+*.onnx
+*.npy
+*.wav

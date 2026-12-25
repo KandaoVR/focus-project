@@ -1,6 +1,34 @@
-# Focus Project
+# Project Focus
 
-Development workspace for the Kandao Focus Studio MCP server and gimbal-control experiments.
+An expressive Kandao Focus rehearsal driven by the MCP server bundled with Focus Studio. [Live results, development plan and Blender shot guide](docs/rehearsal.md).
+
+## Try the real camera
+
+Start Studio on macOS with the Focus preview enabled, clear the gimbal and keep one face visible. Run these from the project root with uv.
+
+```sh
+uv run python -m focus models
+uv run python -m focus follow
+```
+
+The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The second command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
+
+| Command after `uv run python -m focus` | Behavior |
+| --- | --- |
+| `preview` or no arguments | Print the planned peek without touching hardware |
+| `peek` | Scan 5° either way and play the timed double take. Add `--left` or `--playful` for variation |
+| `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
+| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match before a take |
+
+The app has no always-on daemon. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
+
+## Optional voice on macOS
+
+In an interactive shell with SONIOX_API_KEY and OPENAI_API_KEY_9061 exported, run `uv run --extra voice python -m focus follow --voice --speak`. The three-second cue sends microphone audio to [Soniox](https://docs.soniox.com/api-reference/stt/websocket-api). Say “look at me” or “看我” to start the selected routine, “meeting” or “开会” to lock. There is no continuous voice stop. Use Ctrl-C mid-take. With `--speak`, [OpenAI](https://developers.openai.com/api/docs/guides/text) receives a fixed prompt for one short excuse and macOS say voices the reply. The voice is synthetic. Camera frames and names stay out of those requests. Each flag works independently.
+
+## Development
+
+`uv run python -m unittest discover -s tests -v` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/preview.sh` builds a separate Blender timing study.
 
 ## Windows reference
 
