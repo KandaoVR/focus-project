@@ -21,3 +21,14 @@ npx @modelcontextprotocol/inspector --cli '/Applications/Kandao Focus Studio.app
 ```
 
 The Focus Studio installer and platform executables are local dependencies and are excluded from Git.
+
+## macOS smoke test
+
+The installed server identified itself as `focusstudio-mcp-server` v1.0.1 and negotiated MCP `2025-06-18`. Direct stdio and the cached MCP Inspector v0.16.6 both discovered 15 tools. Inspector also completed these read-only calls against a connected Kandao Focus (firmware v1.2.3, Focus Studio reported version 1.1.0.0):
+
+- `list_devices`
+- `get_device_status`
+- `get_camera_settings`
+- `get_device_capabilities`
+
+The motion API advertises `move_gimbal`, `start_move_gimbal`, `stop_move_gimbal`, `get_operation`, `cancel_operation`, and `reset_gimbal`. The queried device reported `supports_gimbal: true`, but `gimbal_position`, `pan_range`, and `tilt_range` were `null`. Physical movements, stopping, and pose/settle feedback require separate testing with the camera.
