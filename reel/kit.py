@@ -160,8 +160,7 @@ def flat(name, color):
     return m
 
 
-def render(scene, out, frames, draft):
-    """Frames accept ranges such as 1-288. Finished masters are skipped."""
+def metal_gpu(scene):
     prefs = bpy.context.preferences.addons['cycles'].preferences
     try:
         prefs.compute_device_type = 'METAL'
@@ -172,6 +171,11 @@ def render(scene, out, frames, draft):
         scene.cycles.denoising_use_gpu = True
     except TypeError:
         print("No Metal device, rendering on the CPU")
+
+
+def render(scene, out, frames, draft):
+    """Frames accept ranges such as 1-288. Finished masters are skipped."""
+    metal_gpu(scene)
     for item in frames:
         first, _, last = item.partition("-")
         for frame in range(int(first), int(last or first)+1):

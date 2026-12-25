@@ -98,7 +98,7 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Development
 
-`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh build.py --draft --out renders/draft 1 88 110 200` renders quick Blender stills, and [docs/filming.md](docs/filming.md) covers both films.
+`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh build.py --draft --out renders/draft 1 88 110 200` renders quick Blender stills, and [docs/filming.md](docs/filming.md) covers all three films.
 
 ## Windows reference
 

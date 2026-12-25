@@ -94,3 +94,20 @@ uv run --project .. python cut.py                              # sound, captions
 ```
 
 [beats.py](../reel/beats.py) is the one beat sheet for picture, face, captions and sound. Both voices are AI voices, so say so in the post. The method follows the demo-video guide in [AHA-3D](https://github.com/KevinXu02/aha-3d): check the framing in cheap drafts, then the light, then a whole moving draft, and only then the master.
+
+## The third film: the advert
+
+The first storyboard again, now photoreal, on an accurate Focus. 14.5 seconds. The ring lights up, somebody's shadow crosses a sunlit wall, Focus follows, gets caught, looks away, peeks, and the camera rushes in.
+
+```bash
+cd reel
+python3 assets.py                                              # scanned oak, plaster, books, plant, studio light. Once, about 190 MB
+./run.sh look.py renders/look.png                              # the model alone, to hold against photos of the real one
+./run.sh ad.py --draft --out renders/draft 5 40 104 150 200 230 318    # quick look
+caffeinate -i ./run.sh ad.py 1-348                             # about an hour on an M4, resumes if stopped
+uv run --project .. python adcut.py                            # sound, lens bloom, grain, text, renders/focus-advert.mp4 and a cover
+```
+
+[product.py](../reel/product.py) is the Focus, measured off Kandao's own turntable film. Its height (79 mm) is an estimate. [adbeats.py](../reel/adbeats.py) is the beat sheet. The walker is an outline that only the sun can see, so there is no computer-made person to look fake.
+
+What made it look real, in order of effect: the true shape of the product, real-world scale, scanned surfaces, one low sun through a window, an 85–100 mm lens focused on the glass, and a little grain and bloom at the end. Method from [codex-blender-skill](https://github.com/zwl0520/codex-blender-skill), [claude-blender-skills](https://github.com/mromidev/claude-blender-skills) and [blender-skills](https://github.com/arjun988/blender-skills). Scans by [Poly Haven](https://polyhaven.com), CC0.
