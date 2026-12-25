@@ -36,6 +36,29 @@ class SlamTests(unittest.TestCase):
         self.assertAlmostEqual(m.focal, 600, delta=35)
 
 
+class PanoramaTests(unittest.TestCase):
+    def test_live_view_lands_on_the_same_wall(self):
+        from focus.panorama import Panorama
+        room, p = Room(), Panorama()
+        for yaw in (-20, 0, 20):
+            p.add(room.view([yaw, 0]), [yaw, 0], FOCAL)
+        # A pose between keyframes must agree with what they stitched.
+        seen = p.render([-10, -8, 26, 8], room.view([8, 3]), [8, 3], FOCAL).astype(float)
+        memory = p.render([-10, -8, 26, 8]).astype(float) / .42
+        self.assertEqual(seen.shape, (144, 324, 3))
+        self.assertLess(np.median(np.abs(seen - memory)), 5)
+
+    def test_people_are_not_painted_into_the_room(self):
+        from focus.panorama import Panorama
+        room, p = Room(), Panorama()
+        view = room.view([0, 0])
+        view[120:, 270:370] = (0, 0, 255)
+        p.add(view, [0, 0], FOCAL, [(290, 142, 60, 76)])
+        p.add(room.view([12, 0]), [12, 0], FOCAL)
+        red = p.render([-3, 0, 3, 8]).astype(int)
+        self.assertLess(((red[..., 2] - red[..., 0]) > 95).mean(), .2)
+
+
 class WordTests(unittest.TestCase):
     def test_commands(self):
         for text, want in {

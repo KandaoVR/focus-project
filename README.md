@@ -12,7 +12,7 @@ uv run python -m focus alive                               # body only, no micro
 uv run --extra voice python -m focus alive --voice --speak # ears and mouth
 ```
 
-The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open http://localhost:8765 for the live map, the faces and a Stop button. Ctrl-C returns the camera to its previous settings.
+The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open http://localhost:8765 for the faces, a Stop button and the room map: a panorama of what it remembers, with the live view lit up inside it. The panorama stays in memory and is gone when the app quits. Ctrl-C returns the camera to its previous settings.
 
 | Part | What it does |
 | --- | --- |

@@ -49,6 +49,8 @@ def serve(app, port=8765):
                 if frame is None:
                     return self.reply(b"", "image/jpeg", 204)
                 return self.reply(cv2.imencode(".jpg", frame)[1].tobytes(), "image/jpeg")
+            if path == "/map.jpg":
+                return self.reply(cv2.imencode(".jpg", app.map_picture())[1].tobytes(), "image/jpeg")
             self.reply(b"{}", code=404)
 
         def do_POST(self):

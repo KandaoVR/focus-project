@@ -8,7 +8,9 @@ header{grid-column:1/-1;display:flex;align-items:baseline;gap:14px;flex-wrap:wra
 #mode{color:var(--lime);font-size:19px}#stats{color:var(--dim);margin-left:auto;font-variant-numeric:tabular-nums}
 section{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 #view{position:relative;aspect-ratio:16/9}#view img,#view canvas{position:absolute;inset:0;width:100%;height:100%}
-#map{width:100%;height:auto;aspect-ratio:1080/300;display:block}.wide{grid-column:1/-1}
+#room{position:relative;background:#081416}#room img{display:block;width:100%}#pins{position:absolute;inset:0;overflow:hidden}
+.pin{position:absolute;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;font-weight:600;font-size:14px;white-space:nowrap;color:#0c1f22}.pin b{background:var(--c);padding:2px 10px;border-radius:99px}.pin i{width:2px;height:16px;background:var(--c)}
+#cap{display:flex;flex-wrap:wrap;gap:4px 16px;padding:10px 16px;border-bottom:1px solid var(--line)}#cap b{font-size:16px}#cap span{color:var(--dim)}#track{margin-left:auto}.wide{grid-column:1/-1}
 #log{list-style:none;margin:0;padding:12px 16px;min-height:200px}#log li:last-child{color:var(--lime)}#log li{color:var(--dim);overflow-wrap:anywhere}
 #ear{padding:10px 16px;border-top:1px solid var(--line)}
 nav{display:flex;flex-wrap:wrap;gap:8px}button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:8px 15px;cursor:pointer}
@@ -19,7 +21,7 @@ button:hover{border-color:var(--lime)}button:focus-visible{outline:2px solid var
 <main><header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span></header>
 <section id="view"><img id="cam" alt="What Focus sees"><canvas id="over" width="640" height="360"></canvas></section>
 <section><ul id="log"></ul><div id="ear"></div></section>
-<section class="wide"><canvas id="map" width="1080" height="300" role="img" aria-label="Map of the room in degrees"></canvas></section>
+<section class="wide"><div id="cap"><b>Room map</b><span>Dim is what it remembers. Bright is what it sees now. Dots are the details it steers by.</span><span id="track" role="status"></span></div><div id="room"><img id="map" alt="Stitched panorama of the room with the live view inside"><div id="pins"></div></div></section>
 <nav class="wide" id="nav"></nav>
 <section class="wide" id="fb"><button id="rec"><i></i>Record feedback</button><span id="fbs" role="status">Saves video, sound and logs on this Mac.</span>
 <div id="fbo" hidden><textarea id="note" rows="2" maxlength="3000" placeholder="What felt off? Optional, you can also just say it" aria-label="Feedback note"></textarea><button id="send">Send feedback</button><button id="drop">Cancel</button></div></section></main>
@@ -36,17 +38,18 @@ function rec(r,mode){$('fb').classList.toggle('on',r.on);$('fbo').hidden=!r.on;$
 function draw(s){
  const o=$('over').getContext('2d');o.clearRect(0,0,640,360);o.font='600 15px Avenir Next, sans-serif'
  for(const p of s.people)if(p.age<.4){const[x,y,w,h]=p.box;o.strokeStyle=o.fillStyle=p.looking?C.lime:C.coral;o.lineWidth=2.5;o.beginPath();o.roundRect(x,y,w,h,12);o.stroke();o.fillText((p.name||'person '+p.id)+(p.looking?' · looking':''),x,y-8)}
- const m=$('map').getContext('2d'),W=1080,H=300,R=s.reach[0]+s.fov/2,X=a=>W/2+a/R*W/2,k=W/2/R,Y=b=>H/2+b*k
- m.clearRect(0,0,W,H);m.font='13px Avenir Next, sans-serif'
- const fw=s.fov*k,fh=fw*9/16
- m.fillStyle='rgba(147,174,176,.06)';m.strokeStyle=C.line;for(const[a,b]of s.views){m.fillRect(X(a)-fw/2,Y(b)-fh/2,fw,fh);m.strokeRect(X(a)-3,Y(b)-3,6,6)}
- m.strokeStyle=s.tracked?C.lime:C.coral;m.lineWidth=2;m.strokeRect(X(s.pose[0])-fw/2,Y(s.pose[1])-fh/2,fw,fh);m.lineWidth=1
- m.fillStyle=C.dim;for(const[n,[a,b]]of Object.entries(s.places)){m.fillRect(X(a)-1,Y(b)-8,2,16);m.fillText(n,X(a)+6,Y(b)+18)}
- for(const p of s.people){m.globalAlpha=Math.max(.2,1-p.age/20);m.fillStyle=p.looking?C.lime:C.coral;m.beginPath();m.arc(X(p.at[0]),Y(p.at[1]),8,0,7);m.fill();m.fillText(p.name||'person '+p.id,X(p.at[0])+13,Y(p.at[1])+5)}m.globalAlpha=1}
-async function tick(){try{const s=await(await fetch('/state')).json();$('mode').textContent=s.mode;if(s.pose){
- $('stats').textContent=`${s.mood} · ${s.pose[0].toFixed(0)}°, ${s.pose[1].toFixed(0)}° · ${s.views.length} views · ${s.fps} fps`
+ const[x0,y0,x1,y1]=s.bounds,pins=[]
+ const pin=(at,text,color,age=0)=>{const l=(at[0]-x0)/(x1-x0)*100,t=(at[1]-y0)/(y1-y0)*100;if(l<0||l>100||t<0||t>100)return
+  const e=document.createElement('div'),n=document.createElement('b');e.className='pin';n.textContent=text;e.append(n,document.createElement('i'));e.style.cssText=`left:${l}%;top:${Math.max(t,13)}%;--c:${color};opacity:${Math.max(.35,1-age/20)}`;pins.push(e)}
+ for(const[n,at]of Object.entries(s.places))pin(at,n,C.dim)
+ for(const p of s.people)pin([p.at[0],p.at[1]-6],(p.name||'person '+p.id)+(p.age>2?` · ${Math.round(p.age)}s ago`:''),p.looking?C.lime:C.coral,p.age)
+ $('pins').replaceChildren(...pins)
+ $('track').textContent=s.tracked?`Knows where it is · ${s.inliers} details matched`:'Lost for a moment, searching the map';$('track').style.color=s.tracked?C.lime:C.coral}
+let boot
+async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s.boot!==boot)return location.reload();boot=s.boot;$('mode').textContent=s.mode;if(s.pose){
+ $('stats').textContent=`${s.mood} · ${s.pose[0].toFixed(0)}°, ${s.pose[1].toFixed(0)}° · ${s.views} views · ${s.fps} fps`
  $('log').replaceChildren(...s.log.map(([t,x])=>{const l=document.createElement('li');l.textContent=x;return l}))
  $('ear').textContent=s.speaking?'Speaking…':s.ears==='off'?'Microphone off':`${s.ears}${s.hearing?' · '+s.hearing:''} · mic level ${s.mic}`;rec(s.recording,s.mode);draw(s)}
- const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now()}catch{$('mode').textContent='not running'}setTimeout(tick,120)}
+ const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now();const m=new Image;m.onload=()=>$('map').src=m.src;m.src='/map.jpg?'+Date.now()}catch{$('mode').textContent='not running'}setTimeout(tick,120)}
 tick()
 </script></html>

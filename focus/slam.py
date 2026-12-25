@@ -72,6 +72,8 @@ class Map:
         self.tracked = False
         self.inliers = 0
         self.cursor = 0
+        self.matched = np.empty((0, 2))  # points in this frame that the map explains
+        self.on_keyframe = getattr(self, "on_keyframe", lambda frame, pose, boxes: None)
         self.places = {"home": np.zeros(2)}
 
     def extract(self, gray, boxes=()):
@@ -113,7 +115,10 @@ class Map:
                     best = pose, count
         if best is None:
             return None
-        return solve(np.vstack(world), np.vstack(pixels), best[0], self.focal)
+        world, pixels = np.vstack(world), np.vstack(pixels)
+        pose, count = solve(world, pixels, best[0], self.focal)
+        self.matched = pixels[np.linalg.norm(project(world, pose, self.focal) - pixels, axis=1) < 4]
+        return pose, count
 
     def add(self, points, descriptors, pose):
         if descriptors is None or len(points) < 25 or len(self.frames) >= self.limit:
@@ -129,6 +134,8 @@ class Map:
         guess = self.pose if guess is None else np.asarray(guess, float)
         if not self.frames:
             self.tracked = self.add(points, descriptors, guess)
+            if self.tracked:
+                self.on_keyframe(frame, guess.copy(), boxes)
             self.pose = guess.copy()
             return self.tracked
         found = self.locate(points, descriptors, guess if not self.tracked else self.pose)
@@ -137,9 +144,11 @@ class Map:
             self.pose, self.inliers = found
             nearest = min(np.linalg.norm(k.pose - self.pose) for k in self.frames)
             if still and nearest > 8 and self.inliers >= 15:
-                self.add(points, descriptors, self.pose)
+                if self.add(points, descriptors, self.pose):
+                    self.on_keyframe(frame, self.pose.copy(), boxes)
         else:
             self.pose, self.inliers = guess.copy(), 0
+            self.matched = np.empty((0, 2))
         return self.tracked
 
     def calibrate(self, before, after, degrees):

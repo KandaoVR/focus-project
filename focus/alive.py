@@ -19,6 +19,7 @@ import numpy as np
 from .actions import ACTIONS
 from .calls import Calls
 from .feedback import LIMIT, Recorder
+from .panorama import Panorama
 from .people import People
 from .slam import Map
 from .studio import MEETING, Studio
@@ -442,6 +443,11 @@ class Alive:
                  reach=60, watch_calls=True):
         self.s = studio
         self.room = Map()
+        self.panorama = Panorama()
+        self.room.on_keyframe = lambda frame, pose, boxes: self.panorama.add(frame, pose, self.room.focal, boxes)
+        self.live = None               # one consistent (frame, pose, matches) for the panel
+        self.ready = False
+        self.boot = f"{time.time():.0f}"
         self.people = People()
         self.neck = Neck(studio, self.room, (reach, 22))
         self.events = queue.Queue()
@@ -501,7 +507,7 @@ class Alive:
             self.mouth.hush()
         self.brain.cancel()
         self.brain.note(now, f"{gate}{f' ({self.call})' if gate == 'meeting' and self.call else ''}: behaving")
-        self.frame = None
+        self.frame = self.live = None
         if gate == "meeting":
             self.s.command("stop_move_gimbal")
             self.s.command("set_ai_tracking", enabled=True, framing="head", speed="slow")
@@ -531,6 +537,7 @@ class Alive:
         self.frame = self.snapshot()
         faces = self.people.detect(self.frame)
         self.room.update(self.frame, [f[:4] for f in faces], guess, still)
+        self.live = self.frame, self.room.pose.copy(), self.room.matched[:120]
         arrived = self.people.update(self.frame, faces, self.room.pose, self.room.focal, now)
         return faces, arrived
 
@@ -554,6 +561,7 @@ class Alive:
         good = before[1] is not None and after[1] is not None and self.room.calibrate(before, after, 10)
         print(f"Scale · {'measured' if good else 'default'}, {np.tan(np.radians(1))*self.room.focal:.1f} px per degree")
         self.room.reset()
+        self.panorama.__init__()
         self.neck.end = np.array([10., 0.])
         self.room.pose = self.neck.end.copy()
         self.see(time.monotonic(), self.neck.end)
@@ -566,6 +574,7 @@ class Alive:
             raise RuntimeError("Could not learn the room. Add light or texture in view and retry.")
         print(f"Ready · {len(self.room.frames)} views mapped, back home within {error:.1f}°", flush=True)
         self.brain.next_whim = time.monotonic() + 10
+        self.ready = True
 
     def move(self, degrees, axis):
         self.s.call("move_gimbal", direction=(("left", "right"), ("up", "down"))[axis][degrees > 0],
@@ -714,6 +723,7 @@ class Alive:
             self.lost_since = None
             self.brain.note(now, "nothing looks familiar, starting a new map")
             self.room.reset()
+            self.panorama.__init__()
             self.people.tracks.clear()
             self.neck.end = np.zeros(2)
             self.brain.play("curious", now)
@@ -742,18 +752,33 @@ class Alive:
                 self.mouth.hush()
             self.recorder.cancel()  # unsent means unwanted
 
+    def bounds(self):
+        """The mapped part of the room, at least 100 by 40 degrees so the picture stays calm."""
+        box = np.array([-50, -20, 50, 20.])
+        seen = self.panorama.box
+        if seen is not None:
+            box = np.r_[np.minimum(box[:2], seen[:2]), np.maximum(box[2:], seen[2:])]
+        return np.round(box, 1)
+
+    def map_picture(self):
+        live = self.live
+        if live is None:
+            return self.panorama.render(self.bounds())
+        frame, pose, matched = live
+        return self.panorama.render(self.bounds(), frame, pose, self.room.focal, matched)
+
     def snapshot_state(self):
         """Plain data for the panel."""
         now, b = time.monotonic(), self.brain
         if b is None:
-            return dict(mode="waking up")
+            return dict(mode="waking up", boot=self.boot)
         return dict(
-            mode=self.gate or ("frozen" if b.frozen else "asleep" if b.asleep else
+            boot=self.boot, bounds=self.bounds().tolist(),
+            mode=self.gate or ("learning the room" if not self.ready else "frozen" if b.frozen else "asleep" if b.asleep else
                                f"reel: {b.stage}" if b.reel else b.playing or "watching"),
             mood=b.mood.word, energy=round(b.mood.energy, 2), fps=round(self.fps, 1),
             pose=self.room.pose.round(1).tolist(), tracked=self.room.tracked, inliers=self.room.inliers,
-            reach=self.neck.reach.tolist(), fov=float(np.degrees(np.arctan(320 / self.room.focal)) * 2),
-            views=[k.pose.round(1).tolist() for k in list(self.room.frames)],
+            views=len(self.room.frames),
             places={k: np.round(v, 1).tolist() for k, v in list(self.room.places.items())},
             people=[dict(id=p.id, name=p.name, at=p.at.round(1).tolist(), looking=p.looking,
                          age=round(now - p.seen, 1), box=[int(v) for v in p.box])
