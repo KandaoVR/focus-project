@@ -277,6 +277,23 @@ class ReelTake(_Simulated):
         self.assertGreater(caught[-1][1], 34)               # and looks again
 
 
+class ShakeTests(unittest.TestCase):
+    def test_a_wave_is_noticed_a_nudge_is_not(self):
+        from focus.eyes import Shake
+        base, found = Room().view([0, 0]), {}
+        for name, moving in (("wave", range(30)), ("nudge", range(3)), ("nothing", ())):
+            shake, found[name] = Shake(), None
+            for i in range(30):
+                frame = base.copy()
+                x = 420 + (25 * (-1)**i if i in moving else 0)
+                cv2.rectangle(frame, (x, 200), (x+90, 270), (250, 250, 250), -1)
+                at = shake.feed(frame, [], True)
+                found[name] = at if at is not None else found[name]
+        self.assertLess(np.linalg.norm(found["wave"] - [465, 235]), 50)
+        self.assertIsNone(found["nudge"])
+        self.assertIsNone(found["nothing"])
+
+
 class InspectTake(_Simulated):
     def test_swings_over_zooms_and_comes_back(self):
         app, _ = self.app(things=True)

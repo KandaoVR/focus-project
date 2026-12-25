@@ -41,7 +41,7 @@ LABELS = {
     "bag": "handbag, backpack, tote bag, shoulder bag, paper bag, shopping bag / 包", "box": "cardboard box, storage box, carton / 盒子",
     "hat": "cap, baseball hat, straw hat / 帽子", "guitar": "bass guitar / 吉他", "piano": " / 钢琴",
     "cat": "persian cat / 猫", "dog": " / 狗", "umbrella": " / 伞", "printer": " / 打印机", "remote": " / 遥控器",
-    "calendar": " / 日历", "scissors": " / 剪刀", "tissue": " / 纸巾", "towel": "face towel, hand towel, bath towel / 毛巾",
+    "calendar": " / 日历", "scissors": " / 剪刀", "controller": "game controller, Wii controller / gamepad, 手柄", "tissue": " / 纸巾", "towel": "face towel, hand towel, bath towel / 毛巾",
 }
 LABEL, WORDS = {}, {}
 for _name, _text in LABELS.items():

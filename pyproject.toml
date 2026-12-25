@@ -7,4 +7,5 @@ dependencies = ["numpy>=2", "opencv-python-headless>=4.10"]
 
 [project.optional-dependencies]
 things = ["ultralytics>=8.4"]
+eyes = ["mlx-vlm>=0.3; sys_platform == 'darwin'"]
 voice = ["websockets>=15", "sounddevice>=0.5"]

@@ -25,7 +25,7 @@ be good company. When they are clearly on the phone or talking to somebody else,
 Answer what they actually said, in one short sentence, at most fifteen words. Then let them talk. Never fill silence.
 You sometimes get notes about what your body just did: remark on it in a few playful words.
 Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
-You cannot see details, text or colours, only which objects are where.
+You only know which objects are where. For anything else you see, ask the backend to look, never guess and never just say you cannot tell.
 If they criticise you, take it with good humour. Never mean, never creepy. You do not record or remember video.
 Speak the language they speak, English or Chinese.
 
@@ -34,14 +34,17 @@ Interruption policy: Stop at once when they speak. Do not resume the old answer.
 Delegation policy:
 Backend tools:
 - Body: look at or zoom into an object, person or direction, find something, look around, play a gesture or trick, remember a place, zoom out, go to sleep.
+- See: answer any question about what is visible: what they hold, wear or do, colours, what is on the wall.
 - Mode: switch between meeting, focus and spontaneous mode.
-Delegate to the backend when they want you to move, look, find, show, check something out, or change mode.
+Delegate to the backend when they want you to move, look, find, show, check something out, or change mode,
+and whenever the answer depends on what something or somebody looks like.
 Do not delegate when it is only conversation.
 Say your short answer straight away, do not announce that you are checking."""
 
 BODY = """You control the body of a small desk webcam. Call exactly one tool that does what the person asked, at once.
 "Check this out" or "look at this" means look with target "this". Use English object names.
-Afterwards report the tool's result in under ten words. Never claim more than the tool said."""
+A question about what they hold or show means look with target "this". Any other question about how things look means see.
+Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said."""
 
 
 def tool(name, description, /, **properties):
@@ -53,6 +56,7 @@ def tools(gestures):
     return [
         tool("look", "Turn to something and zoom in: an object, a remembered place, 'me' for the person, 'this' for what "
              "they are holding up, or left, right, up, down, around.", target=dict(type="string")),
+        tool("see", "Look at the current picture and answer a question about it.", question=dict(type="string", description="In English, about the picture")),
         tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
         tool("remember", "Remember where the head points now under this name.", name=dict(type="string")),
         tool("zoom_out", "Zoom back out."),
@@ -75,6 +79,8 @@ class Duplex:
         self.heard_at = self.said_at = 0.
         self.span = self.active, self.active
         self.lock = threading.Lock()
+        self.waiting = 0                   # tool calls still running
+        self.next_send = 0.
         self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None,
                           additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
         self.put(type="session.start", session=dict(
@@ -103,6 +109,9 @@ class Duplex:
         if muted:
             # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
             x = np.zeros_like(x)
+        # What piled up while connecting goes out at 1.6 times real time. Faster is refused.
+        time.sleep(max(0, self.next_send - time.monotonic()))
+        self.next_send = time.monotonic() + len(x)/16000/1.6
         n = len(x) * 3 // 2                # 16 to 24 kHz
         x = np.interp(np.arange(n) * 2/3, np.arange(len(x)), x).astype(np.int16)
         self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
@@ -131,8 +140,23 @@ class Duplex:
         self.active = time.monotonic()
         self.put(type="session.commentary.append", delegation_id=None, content=note[:600])
 
+    def run(self, item):
+        try:
+            result = self.act(item["name"], json.loads(item["arguments"] or "{}"))
+        except Exception as error:
+            result = f"That did not work ({type(error).__name__})."
+        try:
+            self.put(type="response.item.create", item=dict(
+                type="function_call_output", call_id=item["call_id"], output=result))
+            with self.lock:
+                self.waiting -= 1
+                last = not self.waiting
+            if last:
+                self.put(type="response.create")
+        except Exception as error:
+            self.failed = self.failed or type(error).__name__
+
     def read(self):
-        pending = 0
         try:
             for message in self.ws:
                 e = json.loads(message)
@@ -150,16 +174,9 @@ class Duplex:
                     inner = e["event"]
                     item = inner.get("item") or {}
                     if inner["type"] == "response.output_item.done" and item.get("type") == "function_call":
-                        try:
-                            result = self.act(item["name"], json.loads(item["arguments"] or "{}"))
-                        except Exception as error:
-                            result = f"That did not work ({type(error).__name__})."
-                        self.put(type="response.item.create", item=dict(
-                            type="function_call_output", call_id=item["call_id"], output=result))
-                        pending += 1
-                    elif inner["type"] == "response.completed" and pending:
-                        pending = 0
-                        self.put(type="response.create")
+                        with self.lock:
+                            self.waiting += 1
+                        threading.Thread(target=self.run, args=(item,), daemon=True).start()   # looking takes seconds
                 elif kind == "error":
                     self.events.put(("error", f"live voice: {e['error'].get('code')}", time.monotonic(), 0))
                 elif kind == "session.closed":

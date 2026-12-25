@@ -18,10 +18,11 @@ import numpy as np
 
 from .calls import Calls
 from .duplex import Duplex
+from .eyes import HOLDING, Eyes, Shake
 from .feedback import LIMIT, Recorder
 from .panorama import Panorama
 from .people import People
-from .slam import Map
+from .slam import Map, bearing
 from .studio import MEETING, Studio, check
 from .talk import SWITCHES, Ears, Mouth, addressed, command
 from .things import Things
@@ -352,9 +353,7 @@ class Brain:
             self.current, self.playing = None, "zoom"
         elif name == "closer":          # what they are holding up, just under the face
             person = self.person(now)
-            at = person.at + [0, 7] if person else pose
-            self.steps = deque([Step(at, 3, "", CLOSE), Step(person.at if person else pose, .2)])
-            self.current, self.playing = None, "inspect"
+            self.closer(person.at + [0, 7] if person else pose, now, person.at if person else pose)
         elif name == "zoom_out":
             self.cancel()               # the lens follows
         elif name == "explore":
@@ -396,8 +395,16 @@ class Brain:
         self.rng.shuffle(fresh)
         self.inspect(sorted(fresh, key=lambda t: t.visited)[:self.rng.choice((1, 1, 2))], now, person.at if person else None)
         if self.rng.random() < .85:
-            self.say(f"[you got curious by yourself and are zooming in on the {self.steps[0].name}. a playful remark about it]")
+            self.remark(self.steps[0].name)
         return True
+
+    def remark(self, name):
+        self.say(f"[you got curious by yourself and are zooming in on the {name}. a playful remark about it]")
+
+    def closer(self, at, now, back, name=""):
+        self.glance = None
+        self.steps = deque([Step(np.array(at, float), 3, name, CLOSE), Step(np.array(back, float), .2)])
+        self.current, self.playing = None, "inspect"
 
     def look(self, target, now, seconds):
         self.cancel()
@@ -557,6 +564,9 @@ class Alive:
         self.ears = Ears(self.events, muted=lambda: bool(self.mouth and self.mouth.busy)) if ears else None
         self.recorder = Recorder()
         self.things = Things() if things else None
+        self.eyes = Eyes() if things and speak else None
+        self.sharp = None              # the frame before it was made small
+        self.shake, self.next_shake = Shake(), 0.
         if self.mouth:
             self.mouth.reach_for = self.reach_for
         self.duplex = bool(ears and speak and not reel)
@@ -587,6 +597,7 @@ class Alive:
         frame = cv2.imdecode(np.frombuffer(base64.b64decode(image), np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise RuntimeError("Empty camera frame")
+        self.sharp = frame
         return cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
 
     def status(self):
@@ -692,6 +703,7 @@ class Alive:
         before = self.room.extract(gray, boxes)
         self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
         self.brain.things = self.things
+        self.brain.remark = self.remark
         # One known pan sets the scale, then the map starts from scratch.
         self.move(10, 0)
         second = self.snapshot()
@@ -799,12 +811,16 @@ class Alive:
                 return "Looking at them."
             if word in {"this", "that", "it"}:
                 do("closer", None)
-                near = [t.name for t in (self.things.known if self.things else []) if np.linalg.norm(t.at - self.room.pose) < 20]
-                return f"Zoomed in on what they show. Cannot tell what it is, ask them. Known things nearby: {', '.join(near) or 'none'}."
+                saw = self.close_up(HOLDING)
+                return f"Zoomed in. They are holding or showing you: {saw}" if saw else "Zoomed in, but you cannot tell what it is. Ask them."
             if any(k in word or word in k for k in self.room.places):
                 do("look_place", word)
                 return f"Looking at {word}."
             return self.reach_for(word)
+        if name == "see":
+            question = str(args.get("question", ""))[:200]
+            saw = self.eyes.ask(self.sharp, question + " Answer in one short sentence.") if self.eyes else ""
+            return f"You see: {saw}" if saw else "You could not make it out. Say so."
         if name == "gesture" and value in MOVES:
             do(value, None)
             return f"Doing {value}."
@@ -826,13 +842,43 @@ class Alive:
             return f"Switching to {value} mode."
         return "You cannot do that."
 
+    def close_up(self, question, timeout=5):
+        """Wait until the zoom has landed, then look properly. Runs on a side thread."""
+        asked = time.monotonic()
+        while time.monotonic() - asked < timeout:
+            if self.lens > 0 and self.lens_sure and self.lens_at > asked and time.monotonic() - self.lens_at > LENS + .25:
+                return self.eyes.ask(self.sharp, question) if self.eyes else ""
+            time.sleep(.05)
+        return ""
+
+    def remark(self, name, note="you got curious by yourself and zoomed in on the {name}", question=None):
+        """Look first, then talk about what is really there."""
+        def work():
+            saw = self.close_up(question or f"What is in the middle of this picture? It may be a {name}. Say kind and colour in a few words.")
+            self.say(f"[{note.format(name=name)}.{f' Up close you see: {saw}' if saw else ''} One playful remark about it]")
+        threading.Thread(target=work, daemon=True).start()
+
+    def notice(self, now, faces, still):
+        """Somebody waves something at us."""
+        b = self.brain
+        still = still and self.room.tracked and not self.zoomed(now) and not b.playing
+        where = self.shake.feed(self.frame, [f[:4] for f in faces], still) if b.style != "focus" and not b.reel else None
+        if where is None or b.talking or b.frozen or b.asleep or now < self.next_shake:
+            return
+        self.next_shake = now + 20
+        b.note(now, "something is waving, has a look")
+        person = b.person(now)
+        b.closer(bearing(where, self.room.pose, self.room.focal), now, person.at if person else self.room.pose)
+        self.remark("", "they are waving something at you and you zoomed in on it", HOLDING)
+
     def reach_for(self, target):
         """Called from the mouth's thread. Queues the look, returns what is true."""
         thing = self.things.find(target, self.room.pose) if self.things else None
         if thing is None:
             return f"You cannot find a {target} in the room. Say so honestly."
         self.events.put(("inspect", thing, time.monotonic(), 0))
-        return f"You found the {thing.name} and are zooming in on it now."
+        saw = self.close_up(f"Describe the {target} in the middle of this picture in a few words: kind and colour.")
+        return f"You found the {thing.name} and zoomed in on it." + (f" Up close: {saw}" if saw else "")
 
     # Events from ears, mouth and the panel
 
@@ -952,8 +998,9 @@ class Alive:
             except Exception:
                 pass                    # it is closing
         moving = self.neck.moving(now)
-        _, arrived = self.see(now, self.neck.expected(now), not moving)
+        faces, arrived = self.see(now, self.neck.expected(now), not moving)
         now = time.monotonic()
+        self.notice(now, faces, not moving)
         self.neck.arrived(now)
         self.recorder.add("frame", now, self.frame)
         self.moved_base(now, moving)
@@ -986,10 +1033,11 @@ class Alive:
 
     def steady(self, now, moving, target):
         """Lost means no acting. Go back once to where we last knew the room, then hold still."""
-        if self.room.tracked or self.zoomed(now):
-            self.sure_at, self.retreated = now, False
-            if self.room.tracked:
-                self.sure = self.room.pose.copy()
+        if self.room.tracked:
+            self.sure_at, self.retreated, self.sure = now, False, self.room.pose.copy()
+            return target
+        if self.lens > 0:                      # a close-up is not being lost
+            self.sure_at = now
             return target
         if now - self.sure_at < 1.5:
             return target
@@ -999,6 +1047,7 @@ class Alive:
         if moving or self.retreated:
             return None
         self.retreated = True
+        self.lens_sure, self.lens_at = False, now - LENS   # maybe the zoom is not what we think
         self.brain.note(now, "lost its bearings, going back and holding still")
         return self.sure
 
@@ -1027,6 +1076,8 @@ class Alive:
         if self.things:
             print("Loading the eye for things", flush=True)
             self.things.prepare()
+        if self.eyes:
+            self.eyes.prepare()
         zoom = self.s.call("get_camera_settings")["zoom_level"]
         self.lens = -1                 # unknown, so ask for wide and wait until it is
         self.set_lens(0, time.monotonic())
