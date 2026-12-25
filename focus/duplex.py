@@ -94,21 +94,26 @@ class Duplex:
         self.lock = threading.Lock()
         self.waiting = 0                   # tool calls still running
         self.next_send = 0.
+        self.notes = queue.Queue()         # from the loop, which must never wait for the network
         self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None,
                           additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
-        self.put(type="session.start", session=dict(
-            model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
-            input=[dict(type="message", role=role, content=[dict(
-                type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
-            audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
-            delegation=dict(type="responses", responses=dict(
-                model=BACKEND, instructions=BODY + time.strftime("\nToday is %d %B %Y."), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
-        while True:
-            event = json.loads(self.ws.recv(timeout=8))
-            if event["type"] == "error":
-                raise ConnectionError(event["error"].get("code") or event["error"].get("message"))
-            if event["type"] == "session.started":
-                break
+        try:
+            self.put(type="session.start", session=dict(
+                model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
+                input=[dict(type="message", role=role, content=[dict(
+                    type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
+                audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
+                delegation=dict(type="responses", responses=dict(
+                    model=BACKEND, instructions=BODY + time.strftime("\nToday is %d %B %Y."), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
+            while True:
+                event = json.loads(self.ws.recv(timeout=8))
+                if event["type"] == "error":
+                    raise ConnectionError(event["error"].get("code") or event["error"].get("message"))
+                if event["type"] == "session.started":
+                    break
+        except BaseException:
+            self.ws.close()             # or every retry leaves one open
+            raise
         self.sound = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
         threading.Thread(target=self.play, daemon=True).start()
@@ -120,6 +125,8 @@ class Duplex:
     def send(self, block, muted=False):
         if self.failed:
             raise ConnectionError(self.failed)
+        while not self.notes.empty():
+            self.put(**self.notes.get_nowait())
         x = np.frombuffer(block, np.int16)
         if muted:
             # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
@@ -149,11 +156,13 @@ class Duplex:
         """Silent context, only when something changed."""
         if facts != self.told:
             self.told = facts
-            self.put(type="session.thinking.append", delegation_id=None, content=facts[:1500])
+            self.notes.put(dict(type="session.thinking.append", delegation_id=None, content=facts[:1500]))
 
     def remark(self, note):
+        if self.failed:
+            raise ConnectionError(self.failed)
         self.active = time.monotonic()
-        self.put(type="session.commentary.append", delegation_id=None, content=note[:600])
+        self.notes.put(dict(type="session.commentary.append", delegation_id=None, content=note[:600]))
 
     def run(self, item):
         try:
@@ -249,8 +258,9 @@ class Duplex:
         try:
             self.put(type="session.close")
             time.sleep(.1)
-            self.ws.close()
         except Exception:
             pass
+        finally:
+            self.ws.close()             # hanging up ends the bill, with or without a goodbye
         self.failed = self.failed or "closed"
         self.sound.put(None)

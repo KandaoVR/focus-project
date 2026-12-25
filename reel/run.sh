@@ -1,4 +1,6 @@
 #!/bin/sh
+# run.sh FILM.py [options] [FRAME ...]
 set -eu
 cd "$(dirname "$0")"
-uv run --no-project --python 3.13 --with bpy==5.2.6 python build.py "$@"
+film=${1:?build.py or demo.py}; shift
+uv run --no-project --python 3.13 --with bpy==5.2.6 python "$film" "$@"

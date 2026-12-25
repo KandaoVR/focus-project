@@ -54,7 +54,6 @@ class Thing:
     name: str
     at: np.ndarray                 # yaw, pitch
     size: np.ndarray               # degrees
-    seen: float
     count: int = 1
     missed: int = 0
     whole: bool = True             # not cut off by the edge of the view
@@ -63,6 +62,8 @@ class Thing:
 
 class Things(threading.Thread):
     """Offer it still frames. It looks when idle, about every two seconds."""
+
+    quit = False
 
     def __init__(self, detect=None):
         super().__init__(daemon=True)
@@ -111,8 +112,11 @@ class Things(threading.Thread):
         self.start()
 
     def run(self):
-        while True:
-            frame, pose, focal, now, faces = self.inbox.get()
+        while not self.quit:
+            try:
+                frame, pose, focal, now, faces = self.inbox.get(timeout=1)
+            except queue.Empty:
+                continue
             try:
                 self.merge(self.detect(frame), pose, focal, now, faces)
             except Exception as error:
@@ -148,14 +152,14 @@ class Things(threading.Thread):
             if old is None and any(same(name, at, size, t) for t in self.all):
                 continue    # already has a name. If that one is wrong it fades, then this one gets in
             if old is None:
-                old = Thing(name, at, size, now, whole=whole)
+                old = Thing(name, at, size, whole=whole)
                 self.all = [*self.all, old]
             else:
                 if whole or not old.whole:   # a cut-off view must not move a good one
                     blend = .5 if whole == old.whole else 1.
                     old.at, old.size = old.at + blend*(at-old.at), old.size + blend*(size-old.size)
                     old.whole = whole
-                old.seen, old.count, old.missed = now, old.count + 1, 0
+                old.count, old.missed = old.count + 1, 0
             touched.add(id(old))
         # Should have been in view and was not, again and again: it is gone.
         for t in self.all:

@@ -119,10 +119,6 @@ class Brain:
     def caught(self, person, now):
         """Only for filming. They looked: pretend nothing happened, wait a second, look again."""
         home = np.array(self.room.places["home"], float)
-        if not self.reel and np.linalg.norm(home - person.at) < 12:
-            self.side = self.safe(person.at, self.side * 34)
-            home = person.at + [self.side * 34, 5]   # a full-speed swing, well clear of them
-            self.side = -self.side
         back = lambda: person.at
         self.steps = deque([Step(home, 1.0, "innocent"),
                             Step(lambda: home + .45 * (person.at - home), .25, "peek"),
@@ -246,7 +242,8 @@ class Brain:
         self.busy_at = now
         if name in {"meeting", "resume", "focus", "spontaneous"}:
             self.cancel()
-            self.frozen = self.asleep = False
+            self.frozen = False
+            self.wake_up(now)
             return name
         if name == "stop":
             self.cancel()
@@ -256,7 +253,6 @@ class Brain:
         if name == "sleep":
             return self.sleep(now)
         if name == "wake":
-            self.frozen = False
             return self.wake_up(now)
         self.frozen = self.asleep = False
         pose = self.room.pose.copy()
@@ -374,14 +370,14 @@ class Brain:
 
     def wake_up(self, now):
         self.busy_at = self.last_company = now
+        self.frozen = False
         if not self.asleep:
             return
         self.asleep, self.mood.energy, self.woke_at = False, .8, now
         self.next_whim = self.next_catch = now + 12
         self.note(now, "wakes up")
         person = self.person(now)
-        if not self.frozen:
-            self.play("wakes", now, person.at if person else self.room.places["home"])
+        self.play("wakes", now, person.at if person else self.room.places["home"])
 
     def whim(self, person, now):
         """Something nobody asked for."""

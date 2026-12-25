@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-SIZE = 640, 360
 CENTER = np.array([320., 180.])
 
 

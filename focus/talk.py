@@ -117,10 +117,14 @@ class Ears(threading.Thread):
                 continue
             try:
                 def callback(data, frames, when, status):
+                    if not self.enabled.is_set():
+                        return          # muted while a connection was still opening
                     try:
                         self.audio.put_nowait((time.monotonic(), bytes(data)))
                     except queue.Full:
                         pass
+                while not self.audio.empty():
+                    self.audio.get_nowait()     # from before the mute
                 with sd.RawInputStream(RATE, BLOCK, device, 1, "int16", callback=callback):
                     self.session()
                 backoff = 1
@@ -139,7 +143,10 @@ class Ears(threading.Thread):
             while self.enabled.is_set() and not self.quit.is_set():
                 try:
                     at, block = self.audio.get(timeout=.2)
-                except queue.Empty:
+                except queue.Empty:         # a silent microphone must not keep a paid line open
+                    if socket and (self.asleep.is_set() or self.link and time.monotonic() - self.link.active > 60):
+                        socket.close()
+                        socket = self.link = None
                     continue
                 self.tap("mic", at - BLOCK / RATE, block)
                 wanted = self.converse is not None
@@ -172,6 +179,8 @@ class Ears(threading.Thread):
                     self.state = "connecting"
                     socket = self.converse(self.heard) if wanted else Transcript(self.events, self.heard)
                     self.link = socket if wanted else None
+                    if not self.enabled.is_set() or self.quit.is_set() or self.asleep.is_set():
+                        continue        # that took seconds, and meanwhile you said no
                 if self.link and not blocks:
                     blocks = [block]        # it needs the pauses too, that is how it takes turns
                 for b in blocks:
@@ -369,6 +378,8 @@ class Mouth(threading.Thread):
                     socket.close()
                     socket = None
                 continue
+            if generation != self.generation:
+                continue                # hushed while it waited
             try:
                 if socket is None:
                     socket = self.connect()
@@ -398,6 +409,8 @@ class Mouth(threading.Thread):
         return ws
 
     def respond(self, ws, generation, note, act):
+        if generation != self.generation:
+            return
         ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
             type="message", role="user", content=[dict(type="input_text", text=note)]))))
         if act:
@@ -412,6 +425,8 @@ class Mouth(threading.Thread):
                         self.events.put(("gesture", name, time.monotonic(), 0))
                     ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
                         type="function_call_output", call_id=event["call_id"], output=output))))
+        if generation != self.generation:
+            return
         ws.send(json.dumps(dict(type="response.create", response=dict(tool_choice="none"))))
         stream = None
         try:

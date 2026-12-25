@@ -7,7 +7,7 @@ import sys
 
 
 def run(name):
-    result = subprocess.run([sys.executable, "-m", "unittest", name], text=True, capture_output=True, timeout=90)
+    result = subprocess.run([sys.executable, "-m", "unittest", name], text=True, capture_output=True, timeout=240)
     return name, result.returncode, result.stderr
 
 

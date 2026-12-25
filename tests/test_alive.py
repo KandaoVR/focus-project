@@ -1,5 +1,7 @@
 import base64
+import queue
 import random
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -251,8 +253,6 @@ class BrainTests(unittest.TestCase):
 
 class SleepTests(unittest.TestCase):
     def test_asleep_nothing_goes_out_and_only_the_wake_word_wakes(self):
-        import queue
-        import threading
         from focus.talk import Ears
         from focus.wake import woken
         for text in ("Hey Focus!", "hey, focus.", "Wake up!", "Weak up", "Please focus.", "Focus!"):
@@ -370,7 +370,7 @@ class InspectTake(_Simulated):
             app.things.merge([seen()], [25, 5], FOCAL, i)
         thing = app.things.known[0]
         app.brain.obey("look_place", "air conditioner", self.now)
-        start, zooms = self.now, []
+        zooms = []
         def each(t):
             zooms.append((t, self.studio.zoom, *self.studio.pose()))
         self.step(app, 7, each)                                # the simulator fails if it moves while zoomed
@@ -427,15 +427,112 @@ class LostTake(_Simulated):
         self.step(app, 1)
         self.assertEqual((app.gate, self.studio.zoom), ("meeting", 0))
 
-    def test_naughty_is_faster_than_polite(self):
-        app, walker = self.app()
-        walker.at = np.array([0., -3.])
+
+class ScanTake(_Simulated):
+    """The buttons and a call, before it knows the room."""
+
+    def asleep_studio(self, **status):
+        """An app that has not learned the room yet."""
+        app, _ = self.app()
+        app.ready, app.events = False, queue.Queue()
+        self.studio.log.clear()
+        self.studio.status = status
+        return app
+
+    def moves(self):
+        return [a for _, n, a in self.studio.log if n == "move_gimbal"]
+
+    def test_stop_during_the_scan_stops_the_scan(self):
+        app = self.asleep_studio()
+        app.events.put(("panel", ("mic", "off"), 0, 0))
+        see = app.see
+        def press(*a):
+            app.events.put(("panel", ("power", "off"), 0, 0))
+            return see(*a)
+        app.see = press
+        with self.assertRaisesRegex(RuntimeError, "Stopped"):
+            app.wake()
+        self.assertLess(len(self.moves()), 3)
+        self.assertEqual(app.settings, {"mic": "off"})
+
+    def test_no_scan_during_a_call(self):
+        app = self.asleep_studio(virtual_camera_enabled=True)
+        status = app.status
+        def later():
+            if self.now > start + 10:
+                self.studio.status = {}
+            if self.now < start + 13.5:
+                self.assertEqual(self.moves(), [])
+            return status()
+        start, app.status = self.now, later
+        app.wake()
+        self.assertTrue(app.ready)
+        np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
+
+
+class ButtonTake(_Simulated):
+    def test_silent_and_wide_in_a_call(self):
+        app, _ = self.app()
+        app.mouth = type("Mouth", (), dict(silent=False, busy=False, speak=True, hush=lambda s: None,
+                                           say=lambda s, *a, **k: self.fail("spoke in a call")))()
+        app.brain.obey("zoom_in", None, self.now)
+        self.step(app, 1.5)
+        self.studio.deaf = 2
+        self.studio.status = dict(virtual_camera_enabled=True)
         self.step(app, 1)
-        app.brain.next_whim = 1e9
-        app.brain.caught(app.people.tracks[0], self.now)
-        start = self.now
-        away = next(r[0] for r in self.step(app, 4) if abs(r[1]) > 28)
-        self.assertLess(away - start, 1.4)
+        self.assertEqual((app.gate, self.studio.zoom), ("meeting", 0))
+        self.assertFalse(app.say("late remark"))
+        self.assertFalse(app.think("late thought"))
+
+    def test_a_mode_button_wakes_and_thaws(self):
+        app, _ = self.app()
+        for button in ("stop", "sleep"):
+            app.events.put(("panel", (button, None), self.now, 0))
+            self.step(app, .5)
+            app.events.put(("panel", ("focus", None), self.now, 0))
+            self.step(app, .5)
+            self.assertEqual((app.brain.frozen, app.brain.asleep, app.brain.style), (False, False, "focus"))
+
+
+class LineTests(unittest.TestCase):
+    def test_asleep_hangs_up_even_without_sound(self):
+        from focus.talk import Ears
+        ears, closed = Ears(queue.Queue()), []
+        class Line:
+            duplex, active = True, 1e12
+            send = finalize = keepalive = lambda self, *a, **k: None
+            def close(self):
+                closed.append(1)
+                ears.quit.set()
+        def connect(partial):
+            threading.Timer(.3, ears.asleep.set).start()
+            return Line()
+        ears.converse = connect
+        for i in range(12):
+            ears.audio.put((i * .1, (np.sin(np.arange(1600) * .07) * (6000 if i > 8 else 0)).astype(np.int16).tobytes()))
+        threading.Timer(5, ears.quit.set).start()
+        ears.session()
+        self.assertTrue(closed)
+        self.assertTrue(ears.asleep.is_set())
+        self.assertIsNone(ears.link)
+
+    def test_mute_while_connecting_sends_nothing(self):
+        from focus.talk import Ears
+        ears = Ears(queue.Queue())
+        sent = []
+        class Line:
+            duplex, active = True, 0
+            send = lambda self, *a, **k: sent.append(a)
+            close = lambda self: None
+        def connect(partial):
+            ears.enabled.clear()
+            return Line()
+        ears.converse = connect
+        for i in range(30):
+            ears.audio.put((i * .1, (np.sin(np.arange(1600) * .07) * (6000 if i > 8 else 0)).astype(np.int16).tobytes()))
+        ears.session()
+        self.assertFalse(ears.enabled.is_set())
+        self.assertEqual(sent, [])
 
 
 class MeetingTake(_Simulated):

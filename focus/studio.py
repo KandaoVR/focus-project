@@ -138,6 +138,7 @@ class Studio:
             raise RuntimeError("No camera ID")
         before = self.call("get_camera_settings")
         tracking = before["ai_tracking"] or {"enabled": False}   # Studio can report null
+        self.tracking = tracking["enabled"]
         try:
             if tracking["enabled"]:
                 self.command("set_control_mode", mode="manual")

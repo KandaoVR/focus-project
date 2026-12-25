@@ -5,6 +5,7 @@ is a relative command that ends by itself, so a crash cannot leave the head turn
 """
 from collections import deque
 import base64
+import json
 import os
 import queue
 import signal
@@ -15,10 +16,11 @@ import traceback
 import cv2
 import numpy as np
 
-from .brain import MOVES, Brain
+from .brain import CHAT, MOVES, Brain
 from .calls import Calls
 from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
+from .faces import LOCAL
 from .feedback import LIMIT, Recorder
 from .neck import Neck
 from .panorama import Panorama
@@ -29,6 +31,8 @@ from .talk import Ears, Mouth, command
 from .things import Things
 from .wake import WAKE, Wake
 
+MODES = {"meeting", "resume", "focus", "spontaneous"}
+HEAD = LOCAL / "head.json"      # how far down it was left, for the next launch
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
@@ -80,6 +84,7 @@ class Alive:
         self.frame = None
         self.fps = 0.
         self.stopping = threading.Event()
+        self.settings = {}             # what the buttons were set to, kept by Stage while we are off
 
     # Sensing
 
@@ -124,6 +129,11 @@ class Alive:
         self.brain.note(now, f"{gate}{f' ({self.call})' if gate == 'meeting' and self.call else ''}: behaving")
         self.frame = self.live = None
         if gate == "meeting":
+            for _ in range(8):          # a dropped zoom command would crop you for the whole call
+                if self.lens_sure:
+                    break
+                time.sleep(LENS + .05)
+                self.check_lens(time.monotonic())
             self.s.command("stop_move_gimbal")
             self.s.command("set_ai_tracking", enabled=True, framing="head", speed="slow")
 
@@ -141,7 +151,7 @@ class Alive:
         """While gated. Leave only after four clear seconds, so call apps can reconnect."""
         if gate == self.gate:
             self.clear_since = None
-        elif gate == "meeting" or gate is not None:
+        elif gate is not None:
             self.enter(gate, now)
         elif self.gate != "taken over":
             self.clear_since = self.clear_since or now
@@ -186,23 +196,65 @@ class Alive:
 
     def wake(self, span=30):
         """Move around, learn the room, come home, nod."""
-        for last in (False, True):
+        last = False
+        while True:
+            self.sit_out()
             try:
                 return self.learn(span)
             except RuntimeError as error:
+                if str(error) == "Scan ended: meeting":
+                    self.slump, self.neck.end = self.slump + self.neck.end, np.zeros(2)
+                    self.room.reset()
+                    continue
                 if last or "learn the room" not in str(error):
                     raise
+                last = True
                 print("  once more, the camera centres itself first", flush=True)
                 self.room.reset()
                 # A homing swing through the whole range, up to ten seconds. Interrupting it leaves the head anywhere.
                 self.s.call("reset_gimbal", reset_zoom=False)
+                self.neck.end = np.zeros(2)
                 time.sleep(2)
                 self.settle(12, 40)
+
+    def sit_out(self):
+        """No first look around in the middle of a call."""
+        clear = 0
+        while True:
+            self.heed()
+            now = time.monotonic()
+            if self.status() == "meeting":
+                clear = now + 4
+            elif now >= clear:
+                return
+            time.sleep(.2)
+
+    def heed(self):
+        """The loop is not running yet, so the buttons are read here. Stop and Off mean now."""
+        if self.stopping.is_set():
+            raise KeyboardInterrupt
+        while True:
+            try:
+                kind, value, *_ = self.events.get_nowait()
+            except queue.Empty:
+                return
+            if kind != "panel":
+                continue
+            name, arg = value
+            if name == "stop" or (name, arg) == ("power", "off"):
+                self.s.call("stop_move_gimbal")
+                raise RuntimeError("Stopped before it knew the room")
+            if name in {"mic", "voice"}:
+                self.settings[name] = arg
+            elif name in MODES:
+                self.held = name == "meeting"
+                self.settings["mode"] = name
 
     def settle(self, timeout=5, needed=5):
         """The frame once the head is really still. A blurred first view matches nothing later."""
         before, calm, end = None, 0, time.monotonic() + timeout
         while calm < needed and time.monotonic() < end:
+            self.heed()
             frame = self.snapshot()
             small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
             calm = calm + 1 if before is not None and np.abs(small - before).mean() < 3 else 0
@@ -214,7 +266,7 @@ class Alive:
         for axis in (1, 0):             # it dozed off looking at the desk
             if abs(self.slump[axis]) > 2:
                 self.move(-float(self.slump[axis]), axis)
-        self.slump = np.zeros(2)
+            self.slump[axis] = 0
         end = time.monotonic() + .6
         while time.monotonic() < end:
             first = self.snapshot()
@@ -226,6 +278,7 @@ class Alive:
         self.brain.things = self.things
         self.brain.remark = self.remark
         # One known pan sets the scale, then the map starts from scratch.
+        self.neck.end = np.array([10., 0.])
         self.move(10, 0)
         second = self.settle()
         after = self.room.extract(cv2.cvtColor(second, cv2.COLOR_BGR2GRAY),
@@ -234,7 +287,6 @@ class Alive:
         print(f"Scale · {'measured' if good else 'default'}, {np.tan(np.radians(1))*self.room.focal:.1f} px per degree")
         self.room.reset()
         self.panorama.__init__()
-        self.neck.end = np.array([10., 0.])
         self.room.pose = self.neck.end.copy()
         self.see(time.monotonic(), self.neck.end)
         # Small steps outward so that every view overlaps the last one.
@@ -254,16 +306,14 @@ class Alive:
         end = time.monotonic() + .55 + abs(degrees) / 38 + .15
         while time.monotonic() < end:
             time.sleep(.05)
-            if self.stopping.is_set():
-                raise KeyboardInterrupt
+            self.heed()
 
     def travel(self, target, timeout=6):
         """Blocking move used only for the scan. Still checks for calls and hands."""
         end = time.monotonic() + timeout
         last = None
         while time.monotonic() < end:
-            if self.stopping.is_set():
-                raise KeyboardInterrupt
+            self.heed()
             if reason := self.status():
                 raise RuntimeError(f"Scan ended: {reason}")
             now = time.monotonic()
@@ -286,7 +336,7 @@ class Alive:
 
     def say(self, note, act=False):
         """Unprompted lines. Never over somebody else."""
-        if self.brain.asleep or self.brain.talking or self.mouth and self.mouth.silent:
+        if self.gate or self.held or self.brain.asleep or self.brain.talking or self.mouth and self.mouth.silent:
             return False                # muted, it also keeps its remarks to itself
         link = self.ears.link if self.ears else None
         if link and not self.mouth.busy:
@@ -298,7 +348,7 @@ class Alive:
         return bool(self.mouth and self.mouth.speak and self.mouth.say(self.scene() + note, act=act))
 
     def think(self, text, act=False):
-        return bool(self.mouth and self.mouth.say(self.scene() + text, act=act))
+        return bool(self.mouth and not self.gate and not self.held and self.mouth.say(self.scene() + text, act=act))
 
     def scene(self):
         """Plain facts for the mouth, so it has something true to say. Labels only, no names, no pictures."""
@@ -392,7 +442,8 @@ class Alive:
         b.note(now, "something is waving, has a look")
         person = b.person(now)
         b.closer(bearing(where, self.room.pose, self.room.focal), now, person.at if person else self.room.pose)
-        self.remark("", "they are waving something at you and you zoomed in on it", HOLDING)
+        if now - self.user_at < CHAT:       # otherwise it just looks
+            self.remark("", "they are waving something at you and you zoomed in on it", HOLDING)
 
     def reach_for(self, target):
         """Called from the mouth's thread. Queues the look, returns what is true."""
@@ -451,8 +502,7 @@ class Alive:
             elif kind == "panel":
                 if value[0] == "zoom_out" and self.lens_sure:   # asked by hand: never assume it is wide already
                     self.lens, self.lens_sure, self.lens_at = 0, False, now - LENS
-                self.change(value[0] if value[0] in {"meeting", "resume", "focus", "spontaneous"} else
-                            None if self.gate else self.brain.obey(*value, now), now)
+                self.change(self.brain.obey(*value, now) if value[0] in MODES or not self.gate else None, now)
             elif self.gate:
                 continue
             elif kind == "chat":
@@ -489,6 +539,7 @@ class Alive:
     def toggle(self, what, setting, now):
         """The two mute buttons."""
         off = setting == "off"
+        self.settings[what] = setting
         if what == "voice" and self.mouth:
             self.mouth.silent = off
             if off:
@@ -502,6 +553,8 @@ class Alive:
         self.brain.note(now, f"{'voice' if what == 'voice' else 'microphone'} {'muted' if off else 'on'}")
 
     def change(self, mode, now):
+        if mode in MODES:
+            self.settings["mode"] = mode if mode != "resume" else self.brain.style
         if mode == "stop":
             if self.mouth:
                 self.mouth.hush()
@@ -514,7 +567,6 @@ class Alive:
             self.held = False
             if mode != "resume":
                 self.brain.style = mode
-                self.brain.cancel()
                 self.brain.note(now, f"{mode} mode")
                 if self.duplex:
                     self.ears.converse = self.converse if mode == "spontaneous" else None
@@ -531,7 +583,7 @@ class Alive:
         if self.leaving and (self.gate or not self.brain.playing or now - self.brain.asleep_at > 14):
             self.stopping.set()
             return
-        if self.recorder.on or self.gate:
+        if self.gate or self.recorder.on and self.recorder.elapsed(now) < LIMIT:
             self.brain.busy_at = now    # no dozing off in the middle of this
         if self.gate:
             self.waiting(gate, now)
@@ -588,7 +640,6 @@ class Alive:
     on_target = False
     mic_off = False
     slump = np.zeros(2)            # how far from home the head was left last time
-    history = ()
     sure_at, retreated = 0., False
     told_at = 0.
 
@@ -650,14 +701,21 @@ class Alive:
             self.check_lens(time.monotonic())
             if self.lens_sure:
                 break
-        self.wake()
-        for thread in (self.ears, self.mouth):
-            if thread:
-                thread.start()
-        if not self.options["reel"]:
-            self.brain.play("nod", time.monotonic())
-        last = time.monotonic()
         try:
+            if not self.lens_sure:
+                raise RuntimeError("The camera does not zoom out")
+            self.wake()
+            if self.settings.get("mode", "spontaneous") != "spontaneous":
+                self.change(self.settings["mode"], time.monotonic())
+            for what in ("mic", "voice"):
+                if self.settings.get(what) == "off":
+                    self.toggle(what, "off", time.monotonic())
+            for thread in (self.ears, self.mouth):
+                if thread:
+                    thread.start()
+            if not self.options["reel"]:
+                self.brain.play("nod", time.monotonic())
+            last = time.monotonic()
             while not self.stopping.is_set() and (end is None or time.monotonic() < end):
                 self.tick()
                 now = time.monotonic()
@@ -669,9 +727,13 @@ class Alive:
                     thread.quit.set()
             if self.mouth:
                 self.mouth.hush()
+            if self.things:
+                self.things.quit = True
             self.recorder.cancel()  # unsent means unwanted
-            if self.leaving:
-                self.slump = self.neck.end.copy()   # left asleep, chin down
+            if not self.ready:
+                self.slump = self.slump + self.neck.end
+            elif self.leaving:          # left asleep, chin down. In a call Studio has moved it since
+                self.slump = self.neck.end.copy() if self.gate is None else np.zeros(2)
             elif self.brain.asleep and self.gate is None:
                 self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1], 1, 40)), 1),
                             type="relative", speed=60, timeout=4000)
@@ -698,7 +760,7 @@ class Alive:
         """Plain data for the panel."""
         now, b = time.monotonic(), self.brain
         if b is None:
-            return dict(mode="waking up", boot=self.boot)
+            return dict(mode="waiting for your call to end" if self.call or self.held else "waking up", boot=self.boot)
         return dict(
             boot=self.boot, style={None: b.style, "meeting": "meeting"}.get(self.gate, ""), bounds=self.bounds().tolist(),
             mode=self.gate or ("learning the room" if not self.ready else "asleep" if b.asleep and not b.playing else "frozen" if b.frozen else
@@ -763,7 +825,8 @@ class Stage:
         self.app, self.reason = None, ""
         self.on, self.quit = threading.Event(), threading.Event()
         self.on.set()
-        self.slump = np.zeros(2)
+        self.settings = {}
+        self.slump = np.array(json.loads(HEAD.read_text()), float) if HEAD.exists() else np.zeros(2)
         self.boot = f"{time.time():.0f}"
 
     def leave(self, *_):
@@ -797,8 +860,13 @@ def perform(args, studio, stage):
         stage.app = app
         if stage.quit.is_set():
             return
+        app.settings = stage.settings
         app.slump, stage.slump = stage.slump, np.zeros(2)
+        HEAD.unlink(missing_ok=True)
         try:
             app.run(args.seconds)
         finally:
-            stage.slump = app.slump
+            if not studio.tracking:     # otherwise Studio lifts the head again by itself
+                stage.slump = app.slump
+            if stage.slump.any():
+                HEAD.write_text(json.dumps(stage.slump.round(1).tolist()))
