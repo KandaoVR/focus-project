@@ -29,9 +29,12 @@ class Rig:
         self.position = np.zeros(2)
         self.map = {}
 
-    def move(self, angle, speed):
+    def move(self, angle, speed, *, tilt=False):
         start = time.monotonic()
-        self.studio.pan(angle, speed)
+        if tilt:
+            self.studio.move(1, angle, speed)
+        else:
+            self.studio.pan(angle, speed)
         previous = None
         stable = 0
         while time.monotonic() - start < 3:
@@ -39,7 +42,7 @@ class Rig:
             delta = displacement(self.home, frame)
             if delta is not None:
                 delta = delta * self.scale
-            if delta is None or abs(delta[0] - self.position[0]) < 10:
+            if delta is None or abs((delta - self.position)[int(tilt)]) < 10:
                 stable, previous = 0, None
                 continue
             if previous is not None and np.linalg.norm(delta - previous) < 3:

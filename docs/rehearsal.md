@@ -16,7 +16,7 @@ All positions are relative image measurements. Lens crop, platform tracking, sub
 
 ## Caught
 
-Replay the desk test with `uv run python -m focus caught --cue --left`. The optional cue plays through macOS speech while the detector watches. It uses no microphone, network or API key. Look at the screen until the cue asks you to turn, then face the physical lens for five seconds. For silent filming omit `--cue`.
+Replay the original desk test with `uv run python -m focus caught --cue --left --action classic`. Omit `--action classic` for the new double take. The optional cue plays through macOS speech while the detector watches. It uses no microphone, network or API key. Look at the screen until the cue asks you to turn, then face the physical lens for five seconds. For silent filming omit `--cue`.
 
 Use `uv run python -m focus status` first. With preview active and a clear gimbal, run `uv run python -m focus caught`. This take uses live previews and can move both axes. Start with one face visible. Look slightly to the side while keeping both eyes visible. Move across the frame, slow down, then turn toward the lens when the console prints “Watching”. The cue window lasts up to 18 seconds. Use Ctrl-C to end it early.
 
@@ -37,6 +37,19 @@ Focus Studio MCP v1.0.1 returned a 1280×720 preview. The first two visual promp
 | Reacquisition | The subject moved during the take. Two rightward 7° commands brought the face to (+10, +13) px from center in the 640×360 analysis image. |
 
 The camera reported its original settings after the take, including AI tracking. These are measurements of a single take. The head cue does not measure gaze or prove a specific identity. Offline tests also cover a foreground moving in the opposite direction to the room.
+
+## Mischief rehearsals
+
+Run `uv run python -m focus trick --action double-take --left` to perform immediately. Swap the action name to compare takes. All four were tested individually with the same visible subject, without waiting for a turn. The final image shift was measured against the initial room view before face recentering.
+
+| Action | First hold | Final image shift in pixels |
+| --- | --- | --- |
+| double-take | 1.02 s | −2, +1 |
+| busy | 1.08 s | −9, +3 |
+| who-me | 1.01 s | +13, −2 |
+| dare | 1.01 s | +5, 0 |
+
+For the Reel, let the first half-peek land. Start turning back just as Focus flinches. Let the final look linger before the punch-in. For a shorter edit pick classic. The four new reactions share the head-turn detector with classic and can also run on demand. Each validates its movement sequence and returns to nominal zero before face correction. A lost subject, meeting lock, or failed room match can interrupt a take off-center.
 
 ## Next experiments, in order
 

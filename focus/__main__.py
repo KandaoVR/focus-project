@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import time
 
 from .act import Rig, perform
+from .actions import ACTIONS, choose, describe
 from .caught import Caught
 from .faces import Faces, PROFILE, setup
 from .live import Follow
@@ -20,15 +21,19 @@ def meeting():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="preview", choices=[
-        "preview", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume"])
+        "preview", "actions", "trick", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume"])
     parser.add_argument("--cue", action="store_true", help="play a local spoken head-turn cue for caught")
     parser.add_argument("--voice", action="store_true", help="one 3-second Soniox cue")
     parser.add_argument("--speak", action="store_true", help="one generated excuse via macOS say")
     parser.add_argument("--owner", action="store_true", help="require local owner match")
-    parser.add_argument("--playful", action="store_true", help="vary the peek")
+    variation = parser.add_mutually_exclusive_group()
+    variation.add_argument("--action", choices=ACTIONS, help="choose a named reaction")
+    variation.add_argument("--playful", action="store_true", help="vary the peek or pick a mischievous reaction")
     parser.add_argument("--left", action="store_true", help="mirror the peek")
     args = parser.parse_args()
     cmd = args.command
+    if args.action and cmd not in {"caught", "trick", "preview"}:
+        parser.error("--action requires caught, trick or preview")
     if args.cue and cmd != "caught":
         parser.error("--cue requires caught")
     if cmd == "meeting":
@@ -43,6 +48,12 @@ def main():
         PROFILE.unlink(missing_ok=True)
         return
     side = -1 if args.left else 1
+    if cmd == "actions":
+        for name in ACTIONS:
+            describe(name, side)
+        return
+    if cmd == "preview" and args.action:
+        return describe(args.action, side)
     if cmd == "preview":
         return perform(None, side, args.playful)
     if cmd == "status":
@@ -70,15 +81,15 @@ def main():
                 print("No cue recognized")
                 return
         owner = Faces() if args.owner else None
-        if owner and cmd != "caught":
+        if owner and cmd not in {"caught", "trick"}:
             side = owner.owner_side(studio)
             if side is None:
                 print("No single owner match")
                 return
-        if cmd == "caught":
+        if cmd in {"caught", "trick"}:
             actor = Caught(studio)
             with spoken_cue(studio.guard) if args.cue else nullcontext():
-                actor.rehearse(side, owner)
+                actor.rehearse(side, owner, choose(args.action, args.playful), immediate=cmd == "trick")
         elif cmd == "follow":
             Follow(studio).rehearse()
         else:

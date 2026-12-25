@@ -14,13 +14,34 @@ uv run python -m focus follow
 
 The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The status command checks Studio without sending motion commands. The follow command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
 
+## Pick a reaction
+
+**Double Take** is the default for `caught` and `trick`. The former waits for a head turn. The latter plays immediately with one visible face. Both **move the camera**. For a surprise, add `--playful` to pick one of the four new reactions. Each performance plays once.
+
+```sh
+uv run python -m focus actions
+uv run python -m focus preview --action busy
+uv run python -m focus trick --action who-me --left
+uv run python -m focus caught --cue --left
+```
+
+The first two commands print the choreography offline. Edit [actions.py](focus/actions.py) to change angles, speeds or pauses. Positive pan goes right and positive tilt goes down. A pause begins after visual stability. `--left` mirrors horizontal moves unless the live follow direction sets the side.
+
+| Action | After looking away for one second |
+| --- | --- |
+| `double-take` | Peek halfway, flinch back, then slowly give in. |
+| `busy` | Inspect the desk, look up, then sneak back. |
+| `who-me` | Stare, shake no, settle into an innocent pose. |
+| `dare` | Swing past the subject and ease back into eye contact. |
+| `classic` | Repeat the original single peek. |
+
 | Command after `uv run python -m focus` | Behavior |
 | --- | --- |
 | `preview` or no arguments | Print the planned peek without touching hardware |
-| `caught` | Use `caught --cue --left` to replay the live take with a local spoken prompt. Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](docs/rehearsal.md#caught) |
+| `caught` | Use `caught --cue --left --action classic` to replay the original live take with a local spoken prompt. Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](docs/rehearsal.md#caught) |
 | `peek` | Scan 5° either way and play the timed double take. Add `--left` or `--playful` for variation |
 | `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
-| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks at the movement cues for caught |
+| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks during caught and trick |
 
 The app has no always-on daemon. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
 

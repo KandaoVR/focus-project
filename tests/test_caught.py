@@ -111,7 +111,7 @@ class CueTests(unittest.TestCase):
         rows = [face(.3), face(.31)] + [face(.02)] * 30
         self.actor.detector.detect.side_effect = [(1, [row]) for row in rows]
         with patch("time.monotonic", side_effect=lambda: now):
-            self.actor.rehearse()
+            self.actor.rehearse(action="classic")
         self.assertEqual([(a,s) for _,a,s in pans], [(-8,48),(8,18)])
         # One late frame + three stable frames + at least one full second.
         self.assertGreaterEqual(pans[1][0]-pans[0][0], 1.8 - 1e-6)

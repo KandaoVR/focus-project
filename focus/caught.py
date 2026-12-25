@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .act import Rig
+from .actions import DEFAULT, sequence
 from .live import Follow, correction
 
 
@@ -77,25 +78,39 @@ class Caught(Follow):
                     self.watch(.52)
         raise RuntimeError("No clear turn toward the lens within the cue window.")
 
-    def rehearse(self, side=1, owner=None):
-        side = self.await_turn(side, owner)
+    def hold(self, seconds):
+        # Measure pauses from the stable view and require a fresh subject.
+        start = time.monotonic()
+        recent = []
+        while time.monotonic() - start < seconds or len(recent) < 2:
+            face = self.detect()
+            recent.append(face is not None and turn_score(face) is not None)
+        if not all(recent[-2:]):
+            raise RuntimeError("Face lost while hiding. Skipping peek.")
+        print(f"  held {time.monotonic() - start:.2f}s", flush=True)
+
+    def rehearse(self, side=1, owner=None, action=DEFAULT, *, immediate=False):
+        if immediate:
+            self.trigger_face = self.detect()
+            if self.trigger_face is None or turn_score(self.trigger_face) is None:
+                raise RuntimeError("Come into view before starting a trick.")
+        else:
+            side = self.await_turn(side, owner)
+        beats = sequence(action, side)
         if owner is not None and owner.owner_side(self.s) is None:
             raise RuntimeError("Owner match lost before reaction.")
         rig = Rig(self.s, face=self.trigger_face)
-        print("Caught · look away", flush=True)
-        rig.move(-side * 8, 48)
-        settled = time.monotonic()
-        # The one-second hold starts after visual confirmation. Observe during it.
-        recent = []
-        while time.monotonic() - settled < 1.0:
-            face = self.detect()
-            recent.append(face is not None and turn_score(face) is not None)
-        if len(recent) < 2 or not all(recent[-2:]):
-            raise RuntimeError("Face lost while hiding. Skipping peek.")
-        if owner is not None and owner.owner_side(self.s) is None:
-            raise RuntimeError("Owner match lost while hiding.")
-        print(f"Peek · held {time.monotonic() - settled:.2f}s", flush=True)
-        rig.move(side * 8, 18)
+        print(f"Playing {action}", flush=True)
+        for step in beats:
+            print(f"  {step.name}", flush=True)
+            if step.tilt:
+                rig.move(step.degrees, step.speed, tilt=True)
+            else:
+                rig.move(step.degrees, step.speed)
+            if step.hold:
+                self.hold(step.hold)
+                if owner is not None and owner.owner_side(self.s) is None:
+                    raise RuntimeError("Owner match lost. Ending take.")
         rig.check_home()
         self.center(limit=2)
         print(f"Done · {self.count} face-analysis frames")
