@@ -16,7 +16,7 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 
 | Part | What it does |
 | --- | --- |
-| **Room** ([slam.py](focus/slam.py)) | On waking it looks around, measures its own scale and builds a map of the room in degrees. The motor reports no angle, so the map is the encoder. It recovers after blur, and starts over if someone moves it. Rotation only, no depth. |
+| **Room** ([slam.py](focus/slam.py)) | On waking it looks around and builds a map of the room in degrees. The motor reports no angle, so the map is the encoder. It recovers after blur, and starts over if someone moves it. Rotation only, no depth. |
 | **Ears** ([talk.py](focus/talk.py)) | “Hey Focus, look at me / look around / look left / dance / do a trick / stop staring / stop”. “Remember this as the door”, then “look at the door”. Chinese works too: 看我, 跳舞, 别看, 记住这里是门口, 停. Looking at the lens while you speak counts as saying its name. |
 | **Conversation** ([duplex.py](focus/duplex.py)) | In Spontaneous mode it is always listening and decides when to answer, through [GPT-Live](https://developers.openai.com/api/docs/guides/live). No wake word. A session opens on sound and closes after a quiet minute, at $0.05 a minute. It cannot hear you while it talks. It remembers the last half hour of talk until you quit, and can search the web for current things. |
 | **Modes** | *Spontaneous* chats and plays. *Focus* follows you and speaks only when called, using Soniox for the words. *Meeting* is off duty. Switch on the panel or say “focus mode”. |

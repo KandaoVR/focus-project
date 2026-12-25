@@ -12,7 +12,7 @@ import wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from beats import BACK, DARK, DUCK, FRAMES, HEAD, MEETING, OVER, POV, TRICK, WAKE
+from beats import BACK, DARK, FRAMES, HEAD, MEETING, OVER, POV, TRICK, WAKE
 from synth import FPS, RATE, band, bell, clock, fade, put, save, servo, tick
 
 here = Path(__file__).resolve().parent / "renders"
