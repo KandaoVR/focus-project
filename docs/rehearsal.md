@@ -16,19 +16,33 @@ All positions are relative image measurements. Lens crop, platform tracking, sub
 
 ## Caught
 
+Replay the desk test with `uv run python -m focus caught --cue --left`. The optional cue plays through macOS speech while the detector watches. It uses no microphone, network or API key. Look at the screen until the cue asks you to turn, then face the physical lens for five seconds. For silent filming omit `--cue`.
+
 Use `uv run python -m focus status` first. With preview active and a clear gimbal, run `uv run python -m focus caught`. This take uses live previews and can move both axes. Start with one face visible. Look slightly to the side while keeping both eyes visible. Move across the frame, slow down, then turn toward the lens when the console prints “Watching”. The cue window lasts up to 18 seconds. Use Ctrl-C to end it early.
 
 The detector looks for the nose to shift off the midpoint between the eyes for two observations and back toward center for two more. Looking straight at Focus from the outset should leave it waiting. The score estimates head orientation only. Lighting, framing and the angle of the camera can change it.
 
 The follow phase allows up to 12° cumulative horizontal movement. Focus turns 8° away from the last follow direction, waits for a stable image, holds for at least one second, then returns at lower speed and refines centering. Use `--left` to mirror the default side when no follow pan is needed. If the face disappears at the end of the hold, the peek is suppressed. Check framing in Studio after an aborted take. An optional `--owner` check requires a locally enrolled match before follow pans, before hiding and before peeking. These checks can add latency.
 
-Offline tests exercise synthetic landmarks and a delayed, moving background. The earlier hardware results above cover individual moves and the scripted shake. The new head-turn cue still needs a hardware take.
+### Live hardware take
+
+Focus Studio MCP v1.0.1 returned a 1280×720 preview. The first two visual prompts did not trigger the reaction. A local spoken cue elicited a clear turn, but the original full-frame feature matcher lost the reference during the 8° pan. A separate 5° test confirmed motion. The new matcher excludes an area around the detected head and torso in the reference frame, uses SIFT features and rejects inconsistent matches with a RANSAC homography. It estimates pixel shifts in the room, with no physical angle readout.
+
+| Phase | Result from one successful take |
+| --- | --- |
+| Turn | Head score fell from about 0.34 to 0.07. Two frontal readings triggered the reaction. |
+| Hide | Commanded 8° right at speed 48. Stable image shift (−143, +25) px after 0.85 s. |
+| Hold | 1.04 s from visual stability to the next command. |
+| Peek | Commanded 8° left at speed 18. Return offset (+7, 0) px after 0.82 s. |
+| Reacquisition | The subject moved during the take. Two rightward 7° commands brought the face to (+10, +13) px from center in the 640×360 analysis image. |
+
+The camera reported its original settings after the take, including AI tracking. These are measurements of a single take. The head cue does not measure gaze or prove a specific identity. Offline tests also cover a foreground moving in the opposite direction to the room.
 
 ## Next experiments, in order
 
 1. **Make the movement legible from outside.** Use a second camera. Compare the same glance with and without the −4°, +9°, −9°, +7°, −3° shake. Test a moving subject, backlight, a second face entering, and a lost face. Check whether a viewer can tell when Focus notices it has been caught.
-2. **Spatial context.** The fixed desk mount makes a small keyframe map useful. Replace the current horizontal pixel heuristic with a calibrated pan/tilt lookup. Match against all three views, mask the moving person, and reject a stale map if the base moves. Keep the home pose distinct from the last requested pose. This is a first step toward rotation-only localization, with no metric depth.
-3. **One live story.** Validate the new head-turn cue and measure delay from the actual turn to the first gimbal movement. Test walking speed as a second cue. Compare the reactive take with the fixed timing of `peek`.
+2. **Spatial context.** The fixed desk mount makes a small keyframe map useful. Replace the current horizontal pixel heuristic with a calibrated pan/tilt lookup. Match against all three views, extend the caught routine’s subject mask to calibration, and reject a stale map if the base moves. Keep the home pose distinct from the last requested pose. This is a first step toward rotation-only localization, with no metric depth.
+3. **One live story.** Check repeatability and measure the turn to first gimbal movement from a second camera. Test walking speed as a second cue. Compare the reactive take with the fixed timing of `peek`.
 4. **Personality and calls.** Try one unprompted glance on a familiar entrance, with a long cooldown. Compare a silent response with a short excuse. Keep explicit meeting mode. Studio recording and virtual camera flags miss direct camera use by other apps. Qualify automatic detection with Zoom, Meet and Teams before starting any background watcher.
 
 ## Reel 01 · Caught looking

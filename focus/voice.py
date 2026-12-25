@@ -1,4 +1,5 @@
 """One short command per take. Only the local Python process holds credentials."""
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -81,3 +82,16 @@ def speak(guard):
         if speech.poll() is None:
             speech.terminate()
         speech.wait()
+
+
+@contextmanager
+def spoken_cue(guard):
+    """Play a fixed local cue while the face detector is already ready."""
+    guard()
+    line = "Look at your screen. Now turn your head and look straight into the webcam lens. Hold still."
+    with subprocess.Popen(["/usr/bin/say", "-v", "Samantha", line]) as prompt:
+        try:
+            yield
+        finally:
+            if prompt.poll() is None:
+                prompt.terminate()

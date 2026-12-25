@@ -17,7 +17,7 @@ The first command downloads and checks [OpenCV YuNet and SFace](https://github.c
 | Command after `uv run python -m focus` | Behavior |
 | --- | --- |
 | `preview` or no arguments | Print the planned peek without touching hardware |
-| `caught` | Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](docs/rehearsal.md#caught) |
+| `caught` | Use `caught --cue --left` to replay the live take with a local spoken prompt. Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](docs/rehearsal.md#caught) |
 | `peek` | Scan 5° either way and play the timed double take. Add `--left` or `--playful` for variation |
 | `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
 | `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks at the movement cues for caught |

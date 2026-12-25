@@ -1,5 +1,6 @@
 """Project Focus rehearsal controls."""
 import argparse
+from contextlib import nullcontext
 import time
 
 from .act import Rig, perform
@@ -7,7 +8,7 @@ from .caught import Caught
 from .faces import Faces, PROFILE, setup
 from .live import Follow
 from .studio import MEETING, Studio
-from .voice import listen, speak
+from .voice import listen, speak, spoken_cue
 
 
 def meeting():
@@ -20,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="preview", choices=[
         "preview", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume"])
+    parser.add_argument("--cue", action="store_true", help="play a local spoken head-turn cue for caught")
     parser.add_argument("--voice", action="store_true", help="one 3-second Soniox cue")
     parser.add_argument("--speak", action="store_true", help="one generated excuse via macOS say")
     parser.add_argument("--owner", action="store_true", help="require local owner match")
@@ -27,6 +29,8 @@ def main():
     parser.add_argument("--left", action="store_true", help="mirror the peek")
     args = parser.parse_args()
     cmd = args.command
+    if args.cue and cmd != "caught":
+        parser.error("--cue requires caught")
     if cmd == "meeting":
         return meeting()
     if cmd == "resume":
@@ -72,7 +76,9 @@ def main():
                 print("No single owner match")
                 return
         if cmd == "caught":
-            Caught(studio).rehearse(side, owner)
+            actor = Caught(studio)
+            with spoken_cue(studio.guard) if args.cue else nullcontext():
+                actor.rehearse(side, owner)
         elif cmd == "follow":
             Follow(studio).rehearse()
         else:

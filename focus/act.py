@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-from .vision import features, displacement
+from .vision import background, features, displacement
 
 
 def routine(side=1, playful=False):
@@ -18,9 +18,12 @@ def routine(side=1, playful=False):
 
 
 class Rig:
-    def __init__(self, studio):
+    def __init__(self, studio, face=None):
         self.studio = studio
-        self.home = features(studio.frame())
+        image = studio.frame()
+        self.extract = background if face is not None else features
+        self.scale = np.array(image.shape[1::-1]) / [640, 360] if face is not None else 1
+        self.home = features(image) if face is None else background(image, face)
         if self.home[1] is None or len(self.home[0]) < 60:
             raise RuntimeError("Add texture or light before scanning")
         self.position = np.zeros(2)
@@ -32,8 +35,10 @@ class Rig:
         previous = None
         stable = 0
         while time.monotonic() - start < 3:
-            frame = features(self.studio.frame())
+            frame = self.extract(self.studio.frame())
             delta = displacement(self.home, frame)
+            if delta is not None:
+                delta = delta * self.scale
             if delta is None or abs(delta[0] - self.position[0]) < 10:
                 stable, previous = 0, None
                 continue

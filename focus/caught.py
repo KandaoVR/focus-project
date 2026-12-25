@@ -45,6 +45,8 @@ class TurnCue:
 
 
 class Caught(Follow):
+    trigger_face = None
+
     def await_turn(self, side, owner=None, timeout=18):
         cue = TurnCue()
         end = time.monotonic() + timeout
@@ -55,6 +57,7 @@ class Caught(Follow):
             score = turn_score(face) if face is not None else None
             armed = cue.armed
             if cue.update(score, time.monotonic()):
+                self.trigger_face = face
                 return side
             if not armed and cue.armed:
                 print("Watching · turn back now", flush=True)
@@ -78,7 +81,7 @@ class Caught(Follow):
         side = self.await_turn(side, owner)
         if owner is not None and owner.owner_side(self.s) is None:
             raise RuntimeError("Owner match lost before reaction.")
-        rig = Rig(self.s)
+        rig = Rig(self.s, face=self.trigger_face)
         print("Caught · look away", flush=True)
         rig.move(-side * 8, 48)
         settled = time.monotonic()

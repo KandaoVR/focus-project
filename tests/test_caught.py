@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 
 from focus.caught import Caught, TurnCue, turn_score
+from focus.vision import background, displacement
+from focus.voice import spoken_cue
 
 
 def face(score, x=320):
@@ -65,6 +67,29 @@ class CueTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Skipping peek"):
             self.actor.rehearse()
         rig.return_value.move.assert_called_once_with(-8,48)
+
+    def test_room_match_ignores_moving_subject(self):
+        rng = np.random.default_rng(14)
+        room = rng.integers(0, 256, (360, 640, 3), np.uint8)
+        shifted = cv2.warpAffine(room, np.float32([[1, 0, -72], [0, 1, 12]]), (640, 360))
+        box = np.float32([220, 80, 200, 180])
+        person = rng.integers(0, 256, (300, 310, 3), np.uint8)
+        room[60:, 150:460] = person
+        shifted[60:, 200:510] = person
+        home = background(room, box)
+        self.assertTrue(all(k.pt[0] < 140 or k.pt[0] > 500 for k in home[0]))
+        np.testing.assert_allclose(displacement(home, background(shifted)), [-72, 12], atol=1)
+
+    @patch("focus.voice.subprocess.Popen")
+    def test_cue_stops_on_abort(self, popen):
+        guard = MagicMock()
+        proc = popen.return_value.__enter__.return_value
+        proc.poll.return_value = None
+        with self.assertRaises(KeyboardInterrupt):
+            with spoken_cue(guard):
+                raise KeyboardInterrupt
+        guard.assert_called_once()
+        proc.terminate.assert_called_once()
 
     def test_complete_take_with_moving_background(self):
         # Simulate the preview lagging each accepted gimbal command by one frame.
