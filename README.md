@@ -24,7 +24,7 @@ The Focus Studio installer and platform executables are local dependencies and a
 
 ## macOS smoke test
 
-The installed server identified itself as `focusstudio-mcp-server` v1.0.1 and negotiated MCP `2025-06-18`. Direct stdio and the cached MCP Inspector v0.16.6 both discovered 15 tools. Inspector also completed these read-only calls against a connected Kandao Focus (firmware v1.2.3, Focus Studio reported version 1.1.0.0):
+The installed server identified itself as `focusstudio-mcp-server` v1.0.1 and negotiated MCP `2025-06-18`. Direct stdio and MCP Inspector v0.16.6 and v2.13.0 all discovered 15 tools. Both Inspector versions also completed these read-only calls against a connected Kandao Focus (firmware v1.2.3, Focus Studio reported version 1.1.0.0):
 
 - `list_devices`
 - `get_device_status`
