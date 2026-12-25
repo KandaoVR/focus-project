@@ -6,7 +6,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from focus.alive import MOVES, Alive, Brain
+from focus.alive import Alive
+from focus.brain import MOVES, Brain
 from focus.calls import is_call
 from focus.people import People, Person
 from focus.slam import Map, bearing

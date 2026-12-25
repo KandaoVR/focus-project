@@ -7,7 +7,7 @@ import time
 
 import cv2
 
-from .alive import MOVES
+from .brain import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")

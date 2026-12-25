@@ -135,7 +135,6 @@ class Ears(threading.Thread):
         gate = Gate()
         socket = None
         heard = []
-        opened = 0.
         try:
             while self.enabled.is_set() and not self.quit.is_set():
                 try:
@@ -173,7 +172,6 @@ class Ears(threading.Thread):
                     self.state = "connecting"
                     socket = self.converse(self.heard) if wanted else Transcript(self.events, self.heard)
                     self.link = socket if wanted else None
-                    opened = at
                 if self.link and not blocks:
                     blocks = [block]        # it needs the pauses too, that is how it takes turns
                 for b in blocks:

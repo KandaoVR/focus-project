@@ -7,7 +7,6 @@ import hashlib
 import os
 import queue
 import threading
-import time
 import urllib.request
 
 import numpy as np
