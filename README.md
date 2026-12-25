@@ -14,6 +14,12 @@ uv run python -m focus follow
 
 The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The status command checks Studio without sending motion commands. The follow command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
 
+## Replay or choose
+
+Run `uv run python -m focus.showcase` with one face visible for one pass through all five gestures. The Mac announces each gesture locally. The microphone stays off. Ctrl-C stops the session.
+
+For a short memory across takes, try `uv run python -m focus caught --cue --left --agent local`. For a model-assisted choice, see [Pi setup and duplex voice research](docs/agent.md). All agent options are opt-in.
+
 ## Pick a reaction
 
 **Double Take** is the default for `caught` and `trick`. The former waits for a head turn. The latter plays immediately with one visible face. Both **move the camera**. For a surprise, add `--playful` to pick one of the four new reactions. Each performance plays once.
