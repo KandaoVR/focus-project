@@ -4,21 +4,23 @@ An expressive Kandao Focus rehearsal driven by the MCP server bundled with Focus
 
 ## Try the real camera
 
-Start Studio on macOS with the Focus preview enabled, clear the gimbal and keep one face visible. Run these from the project root with uv.
+Start Studio on macOS with the Focus preview enabled, clear the gimbal and keep one face visible. Run these with uv from the Git checkout. On Neil’s Mac the checkout is the inner folder, `~/Playground/focus-project/focus-project`. The outer workspace holds the installer and original Windows reference.
 
 ```sh
 uv run python -m focus models
+uv run python -m focus status
 uv run python -m focus follow
 ```
 
-The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The second command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
+The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The status command checks Studio without sending motion commands. The follow command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
 
 | Command after `uv run python -m focus` | Behavior |
 | --- | --- |
 | `preview` or no arguments | Print the planned peek without touching hardware |
+| `caught` | Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](docs/rehearsal.md#caught) |
 | `peek` | Scan 5° either way and play the timed double take. Add `--left` or `--playful` for variation |
 | `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
-| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match before a take |
+| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks at the movement cues for caught |
 
 The app has no always-on daemon. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
 

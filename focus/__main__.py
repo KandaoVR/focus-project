@@ -3,6 +3,7 @@ import argparse
 import time
 
 from .act import Rig, perform
+from .caught import Caught
 from .faces import Faces, PROFILE, setup
 from .live import Follow
 from .studio import MEETING, Studio
@@ -18,7 +19,7 @@ def meeting():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="preview", choices=[
-        "preview", "models", "follow", "peek", "enroll", "forget", "meeting", "resume"])
+        "preview", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume"])
     parser.add_argument("--voice", action="store_true", help="one 3-second Soniox cue")
     parser.add_argument("--speak", action="store_true", help="one generated excuse via macOS say")
     parser.add_argument("--owner", action="store_true", help="require local owner match")
@@ -40,6 +41,15 @@ def main():
     side = -1 if args.left else 1
     if cmd == "preview":
         return perform(None, side, args.playful)
+    if cmd == "status":
+        with Studio() as studio:
+            status = studio.call("get_device_status")
+            print(studio.info["serverInfo"])
+            for key in ("device_connected", "current_mode", "privacy_mode_active",
+                        "preview_enabled", "is_recording", "virtual_camera_enabled"):
+                print(key, status.get(key))
+            print("meeting_lock", MEETING.exists())
+        return
     if MEETING.exists():
         print("Meeting mode · idle")
         return
@@ -55,12 +65,15 @@ def main():
             if cue != "peek":
                 print("No cue recognized")
                 return
-        if args.owner:
-            side = Faces().owner_side(studio)
+        owner = Faces() if args.owner else None
+        if owner and cmd != "caught":
+            side = owner.owner_side(studio)
             if side is None:
                 print("No single owner match")
                 return
-        if cmd == "follow":
+        if cmd == "caught":
+            Caught(studio).rehearse(side, owner)
+        elif cmd == "follow":
             Follow(studio).rehearse()
         else:
             time.sleep(.5)

@@ -14,11 +14,21 @@ The camera initially pointed at the ceiling and the edge of a monitor. Three sup
 
 All positions are relative image measurements. Lens crop, platform tracking, subject motion and preview delay affect them. A pending operation can become succeeded while settled stays false. A failed take can leave the head off-center even if all camera settings are restored.
 
+## Caught
+
+Use `uv run python -m focus status` first. With preview active and a clear gimbal, run `uv run python -m focus caught`. This take uses live previews and can move both axes. Start with one face visible. Look slightly to the side while keeping both eyes visible. Move across the frame, slow down, then turn toward the lens when the console prints “Watching”. The cue window lasts up to 18 seconds. Use Ctrl-C to end it early.
+
+The detector looks for the nose to shift off the midpoint between the eyes for two observations and back toward center for two more. Looking straight at Focus from the outset should leave it waiting. The score estimates head orientation only. Lighting, framing and the angle of the camera can change it.
+
+The follow phase allows up to 12° cumulative horizontal movement. Focus turns 8° away from the last follow direction, waits for a stable image, holds for at least one second, then returns at lower speed and refines centering. Use `--left` to mirror the default side when no follow pan is needed. If the face disappears at the end of the hold, the peek is suppressed. Check framing in Studio after an aborted take. An optional `--owner` check requires a locally enrolled match before follow pans, before hiding and before peeking. These checks can add latency.
+
+Offline tests exercise synthetic landmarks and a delayed, moving background. The earlier hardware results above cover individual moves and the scripted shake. The new head-turn cue still needs a hardware take.
+
 ## Next experiments, in order
 
 1. **Make the movement legible from outside.** Use a second camera. Compare the same glance with and without the −4°, +9°, −9°, +7°, −3° shake. Test a moving subject, backlight, a second face entering, and a lost face. Check whether a viewer can tell when Focus notices it has been caught.
 2. **Spatial context.** The fixed desk mount makes a small keyframe map useful. Replace the current horizontal pixel heuristic with a calibrated pan/tilt lookup. Match against all three views, mask the moving person, and reject a stale map if the base moves. Keep the home pose distinct from the last requested pose. This is a first step toward rotation-only localization, with no metric depth.
-3. **One live story.** Connect walking speed and a head turn to the hide cue. Wait one second from a visually stable home pose. Reacquire the same person, peek once, then enter a cooldown. The current timed peek and face-follow experiments are separate. The owner option checks an initial match only. For ongoing association, require fresh local matches and a recent voice cue, and abstain on multiple faces.
+3. **One live story.** Validate the new head-turn cue and measure delay from the actual turn to the first gimbal movement. Test walking speed as a second cue. Compare the reactive take with the fixed timing of `peek`.
 4. **Personality and calls.** Try one unprompted glance on a familiar entrance, with a long cooldown. Compare a silent response with a short excuse. Keep explicit meeting mode. Studio recording and virtual camera flags miss direct camera use by other apps. Qualify automatic detection with Zoom, Meet and Teams before starting any background watcher.
 
 ## Reel 01 · Caught looking

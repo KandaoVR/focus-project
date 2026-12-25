@@ -77,6 +77,9 @@ class Studio:
             try:
                 line = self.lines.get(timeout=max(0, deadline - time.monotonic()))
             except queue.Empty:
+                if method == "initialize":
+                    raise TimeoutError("Studio MCP did not initialize within 5s. Check that "
+                                       "Focus Studio opens and macOS has no pending launch alert.") from None
                 raise TimeoutError(method) from None
             if not line:
                 raise RuntimeError("Studio server closed")

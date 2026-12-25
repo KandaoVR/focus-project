@@ -27,13 +27,21 @@ class Follow:
         self.count = 0
         self.started = time.monotonic()
 
-    def observe(self):
+    def detect(self):
         frame = cv2.resize(self.s.frame(), (640,360), interpolation=cv2.INTER_AREA)
         self.count += 1
         _, faces = self.detector.detect(frame)
-        if faces is None or len(faces) != 1:
+        if faces is None or not len(faces):
             return None
-        x,y,w,h = faces[0][:4]
+        if len(faces) > 1:
+            raise RuntimeError("Multiple faces. Ending take.")
+        return faces[0]
+
+    def observe(self):
+        face = self.detect()
+        if face is None:
+            return None
+        x,y,w,h = face[:4]
         return np.array([x+w/2-320, y+h/2-180])
 
     def watch(self, duration):
