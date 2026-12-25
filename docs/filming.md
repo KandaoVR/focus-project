@@ -16,8 +16,8 @@ Two versions share one beat sheet. **All-Blender** is finished and ready to post
 
 ```sh
 cd reel
-./run.sh --draft --out renders/draft 1 66 93 110 141 200   # quick look, about a minute
-caffeinate -i ./run.sh --out renders/master 1-288          # about 50 minutes on an M4, resumes if stopped
+./run.sh build.py --draft --out renders/draft 1 66 93 110 141 200   # quick look, about a minute
+caffeinate -i ./run.sh build.py --out renders/master 1-288          # about 50 minutes on an M4, resumes if stopped
 ./finish.sh                                                # adds sound, writes renders/project-focus.mp4
 ```
 
@@ -79,3 +79,18 @@ This pushes in over your last half second and cuts to the Blender lens inside th
 > I bought a webcam. It has developed a personality.
 > When I look at it, it pretends it wasn't looking at me.
 > Project Focus · link on screen
+
+## The second film: a night on the desk
+
+Fifteen seconds that loop, with the real face from the app and the robot body it could live in. Asleep, "Hey, Focus", looks around, finds the duck, does a trick, snaps into meeting mode, falls asleep again.
+
+```bash
+cd reel
+python3 faces.py renders/face                                  # the app's own face, one picture per frame. Needs Chrome
+uv run --project .. --extra voice python voices.py renders/voices   # six spoken lines, a few cents, once
+./run.sh demo.py --draft --out renders/draft 1 44 107 134 170 215 262 330   # quick look
+caffeinate -i ./run.sh demo.py 1-360                           # about 35 minutes on an M4, resumes if stopped
+uv run --project .. python cut.py                              # sound, captions, renders/focus-night.mp4 and a cover
+```
+
+[beats.py](../reel/beats.py) is the one beat sheet for picture, face, captions and sound. Both voices are AI voices, so say so in the post. The method follows the demo-video guide in [AHA-3D](https://github.com/KevinXu02/aha-3d): check the framing in cheap drafts, then the light, then a whole moving draft, and only then the master.

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 uv run --project .. python sound.py renders/sound.wav
 encode="-c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac -b:a 192k -ar 48000 -movflags +faststart"
 count=$(find renders/master -name 'frame_*.png' | wc -l | tr -d ' ')
-[ "$count" = 288 ] || { echo "Master has $count of 288 frames. Run: ./run.sh --out renders/master 1-288"; exit 1; }
+[ "$count" = 288 ] || { echo "Master has $count of 288 frames. Run: ./run.sh build.py --out renders/master 1-288"; exit 1; }
 if [ $# -eq 0 ]; then
     ffmpeg -loglevel error -y -framerate 24 -i renders/master/frame_%04d.png -i renders/sound.wav \
         -shortest -r 24 $encode renders/project-focus.mp4
