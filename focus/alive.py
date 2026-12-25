@@ -30,6 +30,7 @@ from .things import Things
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
+CHAT = 20.      # seconds of silence before a conversation counts as over
 CLOSE = 70      # a close-up that keeps some room around the thing
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
@@ -162,6 +163,8 @@ class Brain:
         self.frozen = self.asleep = False
         self.next_whim = now + 12
         self.next_catch = now + 3
+        self.chat_at = -99.              # last time anybody said something
+        self.avoid = deque(maxlen=6)     # where we got lost
         self.next_startle = now
         self.glance = None
         self.glance_until = 0.
@@ -186,14 +189,23 @@ class Brain:
     def play(self, name, now, anchor=None):
         base = np.array(self.room.pose if anchor is None else anchor, float)
         side = self.rng.choice((-1, 1)) if name not in ("nod", "startle", "sigh") else 1
+        widest = max((pan for pan, _, _ in MOVES[name]), key=abs)
+        if abs(widest) > 20:
+            side = self.safe(base, side * widest) * (1 if widest > 0 else -1)
         self.steps = deque(Step(base + [side*pan, tilt], hold, name) for pan, tilt, hold in MOVES[name])
         self.current, self.playing = None, name
         self.note(now, f"plays {name}")
+
+    def safe(self, base, pan):
+        """The way to swing, 1 or -1: as asked, unless we got lost over there and not on the other side."""
+        lost = lambda p: any(abs(base[0] + p - a) < 14 for a in self.avoid)
+        return int(np.sign(-pan if lost(pan) and not lost(-pan) else pan))
 
     def caught(self, person, now):
         """They looked. Pretend nothing happened, wait a second, look again."""
         home = np.array(self.room.places["home"], float)
         if not self.reel and np.linalg.norm(home - person.at) < 12:
+            self.side = self.safe(person.at, self.side * 34)
             home = person.at + [self.side * 34, 5]   # a full-speed swing, well clear of them
             self.side = -self.side
         back = lambda: person.at
@@ -467,6 +479,10 @@ class Brain:
         if self.talking:                 # listening beats clowning
             self.next_whim = max(self.next_whim, now + 4)
             self.next_catch = max(self.next_catch, now + 4)
+            self.chat_at = now
+        if now - self.chat_at < CHAT:    # in a conversation, small moves only and no jokes about staring
+            self.next_catch = max(self.next_catch, now + 4)
+            self.next_whim = max(self.next_whim, self.chat_at + CHAT)
         if self.frozen:
             return None
         if self.reel:
@@ -570,6 +586,7 @@ class Alive:
         if self.mouth:
             self.mouth.reach_for = self.reach_for
         self.duplex = bool(ears and speak and not reel)
+        self.history = deque(maxlen=24)
         if self.duplex:
             self.ears.converse = self.converse
         self.lens = 0                  # zoom level last sent
@@ -791,7 +808,9 @@ class Alive:
                 f"In front of you: {'nobody' if person is None else 'a person looking at you' if person.looking else 'a person busy with their screen'}.] ")
 
     def converse(self, partial):
-        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES)
+        # A session closes after a quiet minute. What was said lives on here, in memory only.
+        recent = [(role, text) for at, role, text in self.history if time.monotonic() - at < 1800]
+        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES, recent)
 
     def act(self, name, args):
         """A tool call from the live conversation, on its thread. Queue the move, return the truth."""
@@ -902,8 +921,12 @@ class Alive:
                                   f"{value!r}, transcribed {now - end:.1f} s after you finished" if kind == "heard" else repr(value))
             if kind == "error":
                 self.brain.note(now, value)
+            elif kind == "searching":
+                self.brain.note(now, "looks it up on the web")
             elif kind == "said":
                 self.brain.note(now, f"says: {value}")
+                self.brain.chat_at = now
+                self.history.append((now, "assistant", value))
             elif kind == "panel" and value[0] in {"voice", "mic"}:
                 self.toggle(*value, now)
             elif kind == "panel":
@@ -916,6 +939,8 @@ class Alive:
             elif kind == "chat":
                 self.recorder.add("you", start, repr(value))
                 self.brain.overhear(value, now)
+                self.brain.chat_at = now
+                self.history.append((now, "user", value))
                 found = command(value)
                 if found and found[0] == "stop" and len(value) < 25:   # too urgent for a round trip
                     self.change(self.brain.obey("stop", None, now), now)
@@ -1028,13 +1053,14 @@ class Alive:
 
     on_target = False
     mic_off = False
-    sure, sure_at, retreated = np.zeros(2), 0., False
+    history = ()
+    sure_at, retreated = 0., False
     told_at = 0.
 
     def steady(self, now, moving, target):
-        """Lost means no acting. Go back once to where we last knew the room, then hold still."""
+        """Lost means no acting. Go home once, the best known view, then hold still."""
         if self.room.tracked:
-            self.sure_at, self.retreated, self.sure = now, False, self.room.pose.copy()
+            self.sure_at, self.retreated = now, False
             return target
         if self.lens > 0:                      # a close-up is not being lost
             self.sure_at = now
@@ -1048,8 +1074,9 @@ class Alive:
             return None
         self.retreated = True
         self.lens_sure, self.lens_at = False, now - LENS   # maybe the zoom is not what we think
-        self.brain.note(now, "lost its bearings, going back and holding still")
-        return self.sure
+        self.brain.avoid.append(float(self.room.pose[0]))
+        self.brain.note(now, "lost its bearings, going home")
+        return np.array(self.room.places["home"], float)
 
     def moved_base(self, now, moving):
         """Plenty of texture, nothing familiar: somebody moved us. Learn the new view."""
@@ -1064,6 +1091,7 @@ class Alive:
             self.brain.note(now, "nothing looks familiar, starting a new map")
             self.room.reset()
             self.panorama.__init__()
+            self.brain.avoid.clear()
             self.people.tracks.clear()
             if self.things:
                 self.things.all = []

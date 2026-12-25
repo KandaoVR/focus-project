@@ -23,6 +23,9 @@ like a cartoon lamp. You sound lively and warm.
 You are always listening. When the person talks to you, to nobody in particular, or thinks out loud, answer:
 be good company. When they are clearly on the phone or talking to somebody else, stay silent.
 Answer what they actually said, in one short sentence, at most fifteen words. Then let them talk. Never fill silence.
+Keep the thread. Until a question is really answered, it stays open. If they correct a detail, such as which controller it is,
+use the correction and answer the open question again without being asked. Asked to guess, name one concrete guess.
+A note about your body never replaces an answer you owe.
 You sometimes get notes about what your body just did: remark on it in a few playful words.
 Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
 You only know which objects are where. For anything else you see, ask the backend to look, never guess and never just say you cannot tell.
@@ -35,15 +38,22 @@ Delegation policy:
 Backend tools:
 - Body: look at or zoom into an object, person or direction, find something, look around, play a gesture or trick, remember a place, zoom out, go to sleep.
 - See: answer any question about what is visible: what they hold, wear or do, colours, what is on the wall.
+- Web: search for anything current or factual: games, news, products, weather, prices.
 - Mode: switch between meeting, focus and spontaneous mode.
 Delegate to the backend when they want you to move, look, find, show, check something out, or change mode,
-and whenever the answer depends on what something or somebody looks like.
+and whenever the answer depends on what something or somebody looks like, or on the world outside, such as what is popular now.
+A guess about something current deserves a search first.
 Do not delegate when it is only conversation.
 Say your short answer straight away, do not announce that you are checking."""
 
-BODY = """You control the body of a small desk webcam. Call exactly one tool that does what the person asked, at once.
+BODY = """You control the body of a small desk webcam, and you can search the web. Call exactly one tool that does what the person asked, at once.
+Which game, film, song or product it could be, what is popular, what is new: that is a web search, not a look. The camera cannot know it.
+Guess which game they play: search for the most talked about games on that console now, then name one as your guess.
+For anything else current or factual, search the web once. Search for the topic only, never for details about the person or their room.
+If they corrected a detail, redo the request that was open with the correction. Asked for a guess, give one concrete guess.
 "Check this out" or "look at this" means look with target "this". Use English object names.
 A question about what they hold or show means look with target "this". Any other question about how things look means see.
+After a search, answer in one short sentence with the answer itself, no links.
 Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said."""
 
 
@@ -54,6 +64,7 @@ def tool(name, description, /, **properties):
 
 def tools(gestures):
     return [
+        dict(type="web_search"),
         tool("look", "Turn to something and zoom in: an object, a remembered place, 'me' for the person, 'this' for what "
              "they are holding up, or left, right, up, down, around.", target=dict(type="string")),
         tool("see", "Look at the current picture and answer a question about it.", question=dict(type="string", description="In English, about the picture")),
@@ -71,7 +82,7 @@ class Duplex:
 
     duplex = True
 
-    def __init__(self, events, partial, mouth, act, facts, gestures):
+    def __init__(self, events, partial, mouth, act, facts, gestures, history=()):
         from websockets.sync.client import connect
         self.events, self.partial, self.mouth, self.act = events, partial, mouth, act
         self.failed, self.heard, self.said, self.told = None, "", "", facts
@@ -84,10 +95,12 @@ class Duplex:
         self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None,
                           additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
         self.put(type="session.start", session=dict(
-            model=MODEL, instructions=VOICE + "\n\nRight now: " + facts, speech_eagerness="high",
+            model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
+            input=[dict(type="message", role=role, content=[dict(
+                type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
             audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="cedar")),
             delegation=dict(type="responses", responses=dict(
-                model=BACKEND, instructions=BODY, tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
+                model=BACKEND, instructions=BODY + time.strftime("\nToday is %d %B %Y."), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
         while True:
             event = json.loads(self.ws.recv(timeout=8))
             if event["type"] == "error":
@@ -173,6 +186,8 @@ class Duplex:
                 elif kind == "response.event":
                     inner = e["event"]
                     item = inner.get("item") or {}
+                    if inner["type"] == "response.output_item.added" and item.get("type") == "web_search_call":
+                        self.events.put(("searching", None, time.monotonic(), 0))
                     if inner["type"] == "response.output_item.done" and item.get("type") == "function_call":
                         with self.lock:
                             self.waiting += 1

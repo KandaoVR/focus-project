@@ -325,6 +325,18 @@ class InspectTake(_Simulated):
         self.assertLess(far, -20)
         self.assertTrue(app.room.tracked)
 
+    def test_it_does_not_clown_while_talking_or_swing_where_it_got_lost(self):
+        app, _ = self.app()
+        b = app.brain
+        b.chat_at, b.next_whim, b.next_catch = self.now, 0, 0
+        b.tick(self.now, False)
+        self.assertGreater(b.next_catch, self.now)
+        self.assertGreater(b.next_whim, self.now + 10)
+        self.assertEqual(b.safe(np.zeros(2), 34), 1)
+        b.avoid.append(38.)
+        self.assertEqual(b.safe(np.zeros(2), 34), -1)
+        self.assertEqual(b.safe(np.zeros(2), -34), -1)
+
     def test_lost_means_hold_still(self):
         app, _ = self.app()
         self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]     # a hand over the lens
