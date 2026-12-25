@@ -96,6 +96,8 @@ class Ears(threading.Thread):
         self.state = "starting"
         self.converse = None           # opens a duplex session, when the mode wants one
         self.link = None               # that session, while it is open
+        self.asleep = threading.Event()   # nothing goes out, only the local wake word is listened for
+        self.spot = lambda pcm: ""
 
     @staticmethod
     def microphone():
@@ -132,6 +134,7 @@ class Ears(threading.Thread):
     def session(self):
         gate = Gate()
         socket = None
+        heard = []
         opened = 0.
         try:
             while self.enabled.is_set() and not self.quit.is_set():
@@ -153,6 +156,19 @@ class Ears(threading.Thread):
                 self.level = gate.level
                 if gate.bang:
                     self.events.put(("bang", gate.level, at, at))
+                if self.asleep.is_set():
+                    self.state = "asleep"
+                    if socket:
+                        socket.close()
+                        socket = self.link = None
+                    heard += blocks
+                    if heard and (kind == "end" or len(heard) >= 40):
+                        said = self.spot(b"".join(heard))
+                        heard = [] if kind == "end" else heard[-15:]   # a long noise may hide the word in the seam
+                        if said:
+                            self.events.put(("wake", said, gate.started, at))
+                            heard = []
+                    continue
                 if blocks and socket is None:
                     self.state = "connecting"
                     socket = self.converse(self.heard) if wanted else Transcript(self.events, self.heard)
@@ -305,7 +321,8 @@ Only words to be spoken: no stage directions, no emotes.
 Facts in [brackets] tell you what you can see and what your body is doing. Use them, never read
 them out, never invent an object that is not listed, never claim to have done something you did not.
 If you did not understand, say so or ask. If they give feedback or criticism, take it with good humour.
-Only pretend innocence when a note says you were caught staring. Otherwise never deny or make excuses.
+Your voice is small, bright and bouncy, like a tiny cartoon robot sidekick. Never deep, never like an announcer.
+Never deny or make excuses.
 Match their language, English or Chinese. Never mean, never creepy. You do not record or remember video."""
 
 
@@ -375,7 +392,7 @@ class Mouth(threading.Thread):
             type="realtime", instructions=PERSONA,
             output_modalities=["audio" if self.speak else "text"],
             audio=dict(input=dict(turn_detection=None),
-                       output=dict(voice="cedar", format=dict(type="audio/pcm", rate=24000))),
+                       output=dict(voice="marin", format=dict(type="audio/pcm", rate=24000))),
             tools=[dict(type="function", name="act", description="Move your head before you speak. Use inspect with a target to look at an object they mention.",
                         parameters=dict(type="object", required=["gesture"], properties=dict(
                             gesture=dict(type="string", enum=["inspect", *self.gestures]),

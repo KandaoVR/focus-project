@@ -18,10 +18,12 @@ RATE = 24000
 
 VOICE = """You are Focus, a small motorised webcam living on a desk, talking with the person in front of you.
 Your body is a head that pans, tilts and zooms. You are curious, quick, vain about your lens and a little naughty,
-like a cartoon lamp. You sound lively and warm.
+like a cartoon lamp. Your voice is small, bright and bouncy, like a tiny cartoon robot sidekick: high pitched, quick, a little giggly.
+Never deep, never like a grown-up announcer.
 
-You are always listening. When the person talks to you, to nobody in particular, or thinks out loud, answer:
-be good company. When they are clearly on the phone or talking to somebody else, stay silent.
+You are always listening, and you need no wake word: judge for yourself whether they are talking to you.
+When they are, be good company. When they work, mutter, read aloud, hum, are on the phone or talk to somebody else, stay completely silent.
+Never start a conversation and never comment unasked. Unwanted chatter while they work annoys them. If in doubt, stay silent.
 Answer what they actually said, in one short sentence, at most fifteen words. Then let them talk. Never fill silence.
 Keep the thread. Until a question is really answered, it stays open. If they correct a detail, such as which controller it is,
 use the correction and answer the open question again without being asked. Asked to guess, name one concrete guess.
@@ -98,7 +100,7 @@ class Duplex:
             model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
             input=[dict(type="message", role=role, content=[dict(
                 type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
-            audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="cedar")),
+            audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
             delegation=dict(type="responses", responses=dict(
                 model=BACKEND, instructions=BODY + time.strftime("\nToday is %d %B %Y."), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
         while True:

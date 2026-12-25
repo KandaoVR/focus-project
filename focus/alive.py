@@ -12,6 +12,7 @@ import random
 import signal
 import threading
 import time
+import traceback
 
 import cv2
 import numpy as np
@@ -25,11 +26,13 @@ from .people import People
 from .slam import Map, bearing
 from .studio import MEETING, Studio, check
 from .talk import SWITCHES, Ears, Mouth, addressed, command
+from .wake import WAKE, Wake
 from .things import Things
 
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
+NAP = 300.      # seconds without a word to it before it falls asleep
 CHAT = 20.      # seconds of silence before a conversation counts as over
 CLOSE = 70      # a close-up that keeps some room around the thing
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
@@ -52,10 +55,12 @@ MOVES = {
     "double-take": ((-34, 0, .5), (6, 0, .7), (0, 0, 0)),
     "who-me": ((-30, -3, .45), (26, -3, .45), (0, 0, 0)),
     "busy": ((-26, 9, .5), (-36, 9, .4), (-26, -8, .8), (0, 0, 0)),
+    "yawn": ((0, -12, 1.1), (7, 4, .5), (9, 13, .9), (8, 3, .3), (9, 18, 1.2), (0, 34, 0)),   # nods off, jerks up, gives in
+    "wakes": ((0, 16, .7), (-20, -3, .9), (18, -3, .9), (0, 0, 0)),     # lifts its head, looks around, no fuss
+    "hm": ((0, -6, .7), (0, 0, .9)),                          # you looked at it: yes? what is it?
     "dare": ((0, -12, .5), (0, 9, .8), (0, 0, 0)),
 }
-LOOKING = ("curious", "dare", "who-me", "nod", "inspect", "inspect")
-UNSEEN = ("curious", "busy", "wander", "double-take", "inspect", "inspect", "inspect")
+IDLE = ("curious", "wander", "wander", "inspect", "inspect")   # by itself it only looks around, quietly
 
 
 @dataclass
@@ -156,6 +161,7 @@ class Brain:
         self.say = say or (lambda note, act=False: False)
         self.steps, self.current, self.arrived = deque(), None, None
         self.playing = None
+        self.idle = False              # what it does now was its own idea
         self.focus = None              # id of the person we care about
         self.reel, self.side = reel, side
         self.stage = "innocent"        # reel only
@@ -163,6 +169,7 @@ class Brain:
         self.frozen = self.asleep = False
         self.next_whim = now + 12
         self.next_catch = now + 3
+        self.busy_at, self.asleep_at, self.woke_at = now, 0., -99.
         self.chat_at = -99.              # last time anybody said something
         self.avoid = deque(maxlen=6)     # where we got lost
         self.next_startle = now
@@ -193,7 +200,7 @@ class Brain:
         if abs(widest) > 20:
             side = self.safe(base, side * widest) * (1 if widest > 0 else -1)
         self.steps = deque(Step(base + [side*pan, tilt], hold, name) for pan, tilt, hold in MOVES[name])
-        self.current, self.playing = None, name
+        self.current, self.playing, self.idle = None, name, False
         self.note(now, f"plays {name}")
 
     def safe(self, base, pan):
@@ -202,7 +209,7 @@ class Brain:
         return int(np.sign(-pan if lost(pan) and not lost(-pan) else pan))
 
     def caught(self, person, now):
-        """They looked. Pretend nothing happened, wait a second, look again."""
+        """Only for filming. They looked: pretend nothing happened, wait a second, look again."""
         home = np.array(self.room.places["home"], float)
         if not self.reel and np.linalg.norm(home - person.at) < 12:
             self.side = self.safe(person.at, self.side * 34)
@@ -214,8 +221,6 @@ class Brain:
                             Step(back, .8, "look again")])
         self.current, self.playing = None, "caught"
         self.note(now, "caught staring, hides")
-        if not self.reel and self.rng.random() < .6:
-            self.say("[they just caught you staring at them. you snapped away. deny it]")
 
     def inspect(self, things, now, back=None, hold=1.5):
         """Ooh, what is that? Swing over, zoom in, zoom back, return."""
@@ -330,6 +335,7 @@ class Brain:
         return place if place is not None else self.things.find(text, self.room.pose) if self.things else None
 
     def obey(self, name, arg, now, speaker=None, text=None):
+        self.busy_at = now
         if name in {"meeting", "resume", "focus", "spontaneous"}:
             self.cancel()
             self.frozen = self.asleep = False
@@ -339,6 +345,11 @@ class Brain:
             self.frozen = True
             self.note(now, "freezes until told otherwise")
             return "stop"
+        if name == "sleep":
+            return self.sleep(now)
+        if name == "wake":
+            self.frozen = False
+            return self.wake_up(now)
         self.frozen = self.asleep = False
         pose = self.room.pose.copy()
         turn = dict(left=(-25, 0), right=(25, 0), up=(0, -10), down=(0, 10)).get(name)
@@ -370,8 +381,6 @@ class Brain:
             self.cancel()               # the lens follows
         elif name == "explore":
             self.explore(now, self.person(now))
-        elif name == "sleep":
-            self.sleep(now)
         elif name == "who":
             known = speaker and speaker.name not in {None, "stranger"}
             self.play("nod" if known else "curious", now)
@@ -406,7 +415,7 @@ class Brain:
             return False
         self.rng.shuffle(fresh)
         self.inspect(sorted(fresh, key=lambda t: t.visited)[:self.rng.choice((1, 1, 2))], now, person.at if person else None)
-        if self.rng.random() < .85:
+        if now - self.busy_at < 1:       # asked to be curious. By itself it looks and keeps quiet
             self.remark(self.steps[0].name)
         return True
 
@@ -420,6 +429,7 @@ class Brain:
 
     def look(self, target, now, seconds):
         self.cancel()
+        self.idle = False
         self.glance, self.glance_until = np.array(target, float), now + seconds
 
     def overhear(self, text, now):
@@ -427,13 +437,11 @@ class Brain:
         self.note(now, f"you: {text}")
         self.mood.bump(.15)
         self.last_company = now
-        self.asleep = False
 
     def bang(self, now):
-        if self.style == "focus" or now < self.next_startle or self.frozen or self.reel:
+        if self.style == "focus" or now < self.next_startle or self.frozen or self.reel or self.asleep:
             return
         self.next_startle = now + 15
-        self.asleep = False
         self.mood.bump(.3)
         self.play("startle", now)
 
@@ -444,28 +452,66 @@ class Brain:
         self.look(self.rng.choice(spots), now, self.rng.uniform(1.2, 3))
 
     def sleep(self, now):
+        """Only words or a button end this. Seeing somebody does not."""
+        if self.asleep:
+            return
         self.cancel()
-        self.asleep, self.mood.energy = True, .1
-        self.note(now, "dozes off")
-        self.look(np.array(self.room.places["home"]) + [0, 14], now, 2)
+        self.glance = None
+        if now - self.busy_at < 1:       # sent to bed. Dozing off by itself is silent
+            self.say("[you are falling asleep. mumble a tiny sleepy good night, nothing else]")
+        self.asleep, self.asleep_at, self.mood.energy = True, now, .1
+        if not self.frozen:
+            self.play("yawn", now, self.room.places["home"])
+        self.note(now, "falls asleep")
+
+    def wake_up(self, now):
+        self.busy_at = self.last_company = now
+        if not self.asleep:
+            return
+        self.asleep, self.mood.energy, self.woke_at = False, .8, now
+        self.next_whim = self.next_catch = now + 12
+        self.note(now, "wakes up")
+        person = self.person(now)
+        if not self.frozen:
+            self.play("wakes", now, person.at if person else self.room.places["home"])
 
     def whim(self, person, now):
         """Something nobody asked for."""
         pace = .5 + self.mood.mischief * self.mood.energy
-        self.next_whim = now + self.rng.uniform(9, 24) / pace
+        self.next_whim = now + self.rng.uniform(18, 50) / pace
         if person is None:
-            if now - self.last_company > 90:
-                return self.sleep(now)
-            if self.rng.random() < .25:
-                return self.play("sigh", now)
-            return self.wander(now)
-        choice = self.rng.choice([c for c in (LOOKING if person.looking else UNSEEN) if c not in self.recent])
+            self.play("sigh", now) if self.rng.random() < .25 else self.wander(now)
+            self.idle = True
+            return
+        choice = self.rng.choice([c for c in IDLE if c not in self.recent])
         self.recent.append(choice)       # the same trick twice in a row is a machine
         if choice == "inspect":
             if self.explore(now, person):
+                self.idle = True
                 return
             choice = "curious"
-        return self.wander(now) if choice == "wander" else self.play(choice, now, person.at)
+        self.wander(now) if choice == "wander" else self.play(choice, now, person.at)
+        self.idle = True
+
+    def attend(self, now):
+        """You matter more than whatever it was idly looking at."""
+        acting = self.playing or self.glance_active(now)
+        if acting and not self.idle:
+            return                       # something you asked for
+        if self.talking:
+            if acting:                   # turn back to whoever was here
+                last = max(self.people.tracks, key=lambda p: p.seen, default=None)
+                self.look(last.at if last else self.room.places["home"], now, 3)
+            return
+        p = next((p for p in self.people.tracks if p.looking and p.turned_away and now - p.seen < .4), None)
+        if p and now >= self.next_catch:
+            p.turned_away = False
+            self.next_catch = now + 6
+            self.next_whim = max(self.next_whim, now + 12)
+            self.cancel()
+            self.glance = None
+            self.focus = p.id
+            self.play("hm", now, p.at)
 
     # The decision, once per frame
 
@@ -476,29 +522,27 @@ class Brain:
             self.last_company = now
         if self.style == "focus":
             self.next_whim = self.next_catch = now + 4
+        if self.style == "focus" and visible:
+            self.busy_at = now           # on duty, following somebody
+        if now - self.busy_at > NAP and not self.reel:
+            self.sleep(now)
         if self.talking:                 # listening beats clowning
             self.next_whim = max(self.next_whim, now + 4)
-            self.next_catch = max(self.next_catch, now + 4)
             self.chat_at = now
-        if now - self.chat_at < CHAT:    # in a conversation, small moves only and no jokes about staring
-            self.next_catch = max(self.next_catch, now + 4)
-            self.next_whim = max(self.next_whim, self.chat_at + CHAT)
+        if now - self.chat_at < CHAT:    # in a conversation it stays with you
+            self.next_whim = max(self.next_whim, self.chat_at + CHAT / 2)   # but a pause is enough to look around
         if self.frozen:
             return None
         if self.reel:
             return self.direct(now, on_target)
         if self.asleep:
-            if not visible:
-                return self.glance if now < self.glance_until else None
-            self.asleep = False
-            self.mood.bump(.4)
-            self.note(now, "wakes up, someone is here")
-            self.play("double-take", now, visible[0].at)
+            return self.perform(now, on_target) if self.playing else None
         person = self.person(now)
         for p in arrivals:
             if self.playing is None and now - p.born < .5 and not self.glance_active(now):
                 self.note(now, f"notices person {p.id}")
                 self.next_whim = max(self.next_whim, now + 6)
+        self.attend(now)
         if self.playing:
             goal = self.perform(now, on_target)
             if goal is not None:
@@ -508,13 +552,7 @@ class Brain:
             return self.glance
         self.glance = None
         if person:
-            if (person.looking and person.turned_away and now >= self.next_catch
-                    and now - person.seen < .4 and np.linalg.norm(person.at - self.room.pose) < 16):
-                person.turned_away = False
-                self.next_catch = now + self.rng.uniform(14, 40) / (.4 + self.mood.mischief)
-                self.caught(person, now)
-                return self.perform(now, False)
-            if now >= self.next_whim and now - person.seen < 1 and abs(person.velocity) < 8:
+            if now >= self.next_whim and not person.looking and now - person.seen < 1 and abs(person.velocity) < 8:
                 self.whim(person, now)
                 return None
             return self.follow(person, now)
@@ -581,6 +619,11 @@ class Alive:
         self.recorder = Recorder()
         self.things = Things() if things else None
         self.eyes = Eyes() if things and speak else None
+        self.wake_word = Wake() if ears else None
+        if ears:
+            self.ears.spot = self.wake_word
+        self.leaving = False           # switched off on the panel, tucks itself in first
+        self.user_at = -99.
         self.sharp = None              # the frame before it was made small
         self.shake, self.next_shake = Shake(), 0.
         if self.mouth:
@@ -711,10 +754,39 @@ class Alive:
 
     def wake(self, span=30):
         """Move around, learn the room, come home, nod."""
+        for last in (False, True):
+            try:
+                return self.learn(span)
+            except RuntimeError as error:
+                if last or "learn the room" not in str(error):
+                    raise
+                print("  once more, the camera centres itself first", flush=True)
+                self.room.reset()
+                # A homing swing through the whole range, up to ten seconds. Interrupting it leaves the head anywhere.
+                self.s.call("reset_gimbal", reset_zoom=False)
+                time.sleep(2)
+                self.settle(12, 40)
+
+    def settle(self, timeout=5, needed=5):
+        """The frame once the head is really still. A blurred first view matches nothing later."""
+        before, calm, end = None, 0, time.monotonic() + timeout
+        while calm < needed and time.monotonic() < end:
+            frame = self.snapshot()
+            small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
+            calm = calm + 1 if before is not None and np.abs(small - before).mean() < 3 else 0
+            before = small
+        return frame
+
+    def learn(self, span):
         print("Waking up · clear the space around the head", flush=True)
+        for axis in (1, 0):             # it dozed off looking at the desk
+            if abs(self.slump[axis]) > 2:
+                self.move(-float(self.slump[axis]), axis)
+        self.slump = np.zeros(2)
         end = time.monotonic() + .6
         while time.monotonic() < end:
             first = self.snapshot()
+        first = self.settle()
         gray = cv2.cvtColor(first, cv2.COLOR_BGR2GRAY)
         boxes = [f[:4] for f in self.people.detect(first)]
         before = self.room.extract(gray, boxes)
@@ -723,7 +795,7 @@ class Alive:
         self.brain.remark = self.remark
         # One known pan sets the scale, then the map starts from scratch.
         self.move(10, 0)
-        second = self.snapshot()
+        second = self.settle()
         after = self.room.extract(cv2.cvtColor(second, cv2.COLOR_BGR2GRAY),
                                   [f[:4] for f in self.people.detect(second)])
         good = before[1] is not None and after[1] is not None and self.room.calibrate(before, after, 10)
@@ -782,7 +854,7 @@ class Alive:
 
     def say(self, note, act=False):
         """Unprompted lines. Never over somebody else."""
-        if self.brain.talking or self.mouth and self.mouth.silent:
+        if self.brain.asleep or self.brain.talking or self.mouth and self.mouth.silent:
             return False                # muted, it also keeps its remarks to itself
         link = self.ears.link if self.ears else None
         if link and not self.mouth.busy:
@@ -926,7 +998,22 @@ class Alive:
             elif kind == "said":
                 self.brain.note(now, f"says: {value}")
                 self.brain.chat_at = now
+                if now - self.user_at < 15:
+                    self.brain.busy_at = now    # it was talking with somebody, not just hearing the TV
                 self.history.append((now, "assistant", value))
+            elif kind == "wake":
+                if self.gate:
+                    continue
+                self.recorder.add("you", start, repr(value))
+                self.brain.note(now, f"you: {value}")
+                self.brain.wake_up(now)
+                self.history.append((now, "user", value))
+                if len(WAKE.sub("", value).split()) > 2:     # "Hey Focus" alone wants no speech, a question does
+                    self.think(f'They said: "{value}"')
+            elif kind == "panel" and value[0] == "power":
+                if value[1] == "off":
+                    self.leaving = True
+                    self.brain.sleep(now)
             elif kind == "panel" and value[0] in {"voice", "mic"}:
                 self.toggle(*value, now)
             elif kind == "panel":
@@ -939,7 +1026,7 @@ class Alive:
             elif kind == "chat":
                 self.recorder.add("you", start, repr(value))
                 self.brain.overhear(value, now)
-                self.brain.chat_at = now
+                self.brain.chat_at = self.user_at = now
                 self.history.append((now, "user", value))
                 found = command(value)
                 if found and found[0] == "stop" and len(value) < 25:   # too urgent for a round trip
@@ -949,6 +1036,7 @@ class Alive:
             elif kind == "gesture" and not self.brain.frozen:
                 self.brain.play(value, now)
             elif kind == "heard":
+                self.user_at = now
                 think = self.brain.say
                 self.brain.say = self.think if self.mouth else think
                 try:
@@ -1008,6 +1096,11 @@ class Alive:
         now = time.monotonic()
         gate = self.status()
         self.handle(now)
+        if self.leaving and (self.gate or not self.brain.playing or now - self.brain.asleep_at > 14):
+            self.stopping.set()
+            return
+        if self.recorder.on or self.gate:
+            self.brain.busy_at = now    # no dozing off in the middle of this
         if self.gate:
             self.waiting(gate, now)
             time.sleep(.2)
@@ -1015,6 +1108,15 @@ class Alive:
         if gate or self.held:
             self.enter(gate or "meeting", now)
             return
+        if self.ears:
+            # A moment to say good night, then the line is cut.
+            if self.brain.asleep and (now - self.brain.asleep_at > 7 or not self.ears.link):
+                self.ears.asleep.set()
+            elif not self.brain.asleep:
+                self.ears.asleep.clear()
+        self.neck.reach[1] = 36 if self.brain.asleep else 22      # chin on its chest
+        if self.brain.asleep and not self.brain.playing:
+            time.sleep(.25)             # nothing to see, spare the Mac
         self.brain.talking = bool(self.ears and self.ears.state == "hearing")
         if self.ears and self.ears.link and now - self.told_at > 3:
             self.told_at = now
@@ -1053,19 +1155,20 @@ class Alive:
 
     on_target = False
     mic_off = False
+    slump = np.zeros(2)            # how far from home the head was left last time
     history = ()
     sure_at, retreated = 0., False
     told_at = 0.
 
     def steady(self, now, moving, target):
         """Lost means no acting. Go home once, the best known view, then hold still."""
-        if self.room.tracked:
+        if self.room.tracked or self.brain.asleep:
             self.sure_at, self.retreated = now, False
             return target
         if self.lens > 0:                      # a close-up is not being lost
             self.sure_at = now
             return target
-        if now - self.sure_at < 1.5:
+        if now - self.sure_at < 1.5 or now - self.brain.woke_at < 6:   # still lifting its head off the desk
             return target
         if self.brain.playing or self.brain.glance is not None:
             self.brain.cancel()
@@ -1080,7 +1183,7 @@ class Alive:
 
     def moved_base(self, now, moving):
         """Plenty of texture, nothing familiar: somebody moved us. Learn the new view."""
-        if self.zoomed(now):
+        if self.zoomed(now) or self.brain.asleep:
             return
         if self.room.tracked or moving or self.room.points < 80:
             self.lost_since = None if self.room.tracked else self.lost_since
@@ -1097,7 +1200,6 @@ class Alive:
                 self.things.all = []
             self.neck.end = np.zeros(2)
             self.brain.play("curious", now)
-            self.say("[somebody just picked you up and put you somewhere else]")
 
     def run(self, seconds=None):
         end = time.monotonic() + seconds if seconds else None
@@ -1106,6 +1208,8 @@ class Alive:
             self.things.prepare()
         if self.eyes:
             self.eyes.prepare()
+        if self.wake_word:
+            self.wake_word.prepare()
         zoom = self.s.call("get_camera_settings")["zoom_level"]
         self.lens = -1                 # unknown, so ask for wide and wait until it is
         self.set_lens(0, time.monotonic())
@@ -1134,6 +1238,12 @@ class Alive:
             if self.mouth:
                 self.mouth.hush()
             self.recorder.cancel()  # unsent means unwanted
+            if self.leaving:
+                self.slump = self.neck.end.copy()   # left asleep, chin down
+            elif self.brain.asleep and self.gate is None:
+                self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1], 1, 40)), 1),
+                            type="relative", speed=60, timeout=4000)
+                time.sleep(1.2)
             if self.gate != "disconnected":
                 self.set_lens(zoom, time.monotonic())
 
@@ -1159,7 +1269,7 @@ class Alive:
             return dict(mode="waking up", boot=self.boot)
         return dict(
             boot=self.boot, style={None: b.style, "meeting": "meeting"}.get(self.gate, ""), bounds=self.bounds().tolist(),
-            mode=self.gate or ("learning the room" if not self.ready else "frozen" if b.frozen else "asleep" if b.asleep else
+            mode=self.gate or ("learning the room" if not self.ready else "asleep" if b.asleep and not b.playing else "frozen" if b.frozen else
                                f"reel: {b.stage}" if b.reel else b.playing or "watching"),
             mood=b.mood.word, energy=round(b.mood.energy, 2), fps=round(self.fps, 1),
             aim=self.neck.end.round(1).tolist() if self.neck.moving(now) else None,
@@ -1176,7 +1286,7 @@ class Alive:
             mic=round(self.ears.level) if self.ears else 0,
             recording=dict(on=self.recorder.on, seconds=min(round(self.recorder.elapsed(now)), LIMIT),
                            limit=LIMIT, saving=self.recorder.saving, last=self.recorder.last),
-            muted=bool(self.mouth and self.mouth.silent), mic_off=self.mic_off,
+            wakes=bool(self.wake_word and self.wake_word.model and not self.mic_off), muted=bool(self.mouth and self.mouth.silent), mic_off=self.mic_off,
             speaking=bool(self.mouth and self.mouth.busy),
             log=[(round(t - now, 1), text) for t, text in list(b.log)[-12:]])
 
@@ -1186,26 +1296,77 @@ def main(args):
               if on and not os.getenv(k)]
     if needed:
         raise SystemExit(f"Set {' and '.join(needed)} first, for example by running in an interactive zsh.")
-    with Studio() as studio:
+    stage = Stage()
+    signal.signal(signal.SIGTERM, stage.leave)
+    signal.signal(signal.SIGINT, stage.leave)
+    if not args.no_panel:
+        from .panel import serve
+        print("Panel ·", serve(stage, args.port), flush=True)
+    while not stage.quit.is_set():
+        if not stage.on.wait(.3):
+            continue
+        stage.reason = ""
+        try:
+            with Studio() as studio:
+                stage.ready(studio)
+                if not stage.quit.is_set():
+                    perform(args, studio, stage)
+        except Exception as error:
+            if args.no_panel:
+                raise
+            traceback.print_exc()
+            stage.reason = str(error)[:200]
+        finally:
+            stage.app = None
+        if args.no_panel or args.seconds:
+            break
+        stage.on.clear()
+        print(f"Off · {stage.reason or 'camera and microphone released'}", flush=True)
+
+
+class Stage:
+    """Outlives the performance, so the page can switch it off and on again."""
+
+    def __init__(self):
+        self.app, self.reason = None, ""
+        self.on, self.quit = threading.Event(), threading.Event()
+        self.on.set()
+        self.slump = np.zeros(2)
+        self.boot = f"{time.time():.0f}"
+
+    def leave(self, *_):
+        self.quit.set()
+        if self.app:
+            self.app.stopping.set()
+
+    def state(self):
+        app = self.app
+        if app:
+            return app.snapshot_state() | dict(boot=self.boot, power="on")
+        on = self.on.is_set()
+        return dict(boot=self.boot, power="starting" if on else "off", mode="waking up" if on else "off", reason=self.reason)
+
+    def ready(self, studio):
         for left in range(20, -1, -1):          # Studio's status flickers after a reconnect
             try:
-                check(studio.call("get_device_status"))
-                break
+                return check(studio.call("get_device_status"))
             except RuntimeError as error:
                 if not left:
                     raise
                 print(f"Waiting · {error}", flush=True)
-                time.sleep(1)
-        perform(args, studio)
+                if self.quit.wait(1):
+                    return
 
 
-def perform(args, studio):
+def perform(args, studio, stage):
     with studio.take():
         app = Alive(studio, ears=args.voice, speak=args.speak, mischief=args.mischief, reel=args.reel,
                     reach=args.reach, things=not args.reel, brain=bool(os.getenv("OPENAI_API_KEY_9061")))
-        signal.signal(signal.SIGTERM, lambda *_: app.stopping.set())
-        signal.signal(signal.SIGINT, lambda *_: app.stopping.set())
-        if not args.no_panel:
-            from .panel import serve
-            print("Panel ·", serve(app, args.port), flush=True)
-        app.run(args.seconds)
+        stage.app = app
+        if stage.quit.is_set():
+            return
+        app.slump, stage.slump = stage.slump, np.zeros(2)
+        try:
+            app.run(args.seconds)
+        finally:
+            stage.slump = app.slump

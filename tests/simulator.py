@@ -72,6 +72,9 @@ class FakeStudio:
                 self.zoom = args["level"]
         if name == "get_camera_settings":
             return dict(zoom_level=self.zoom)
+        if name == "reset_gimbal":
+            self.a = self.pose()
+            self.b, self.t = np.zeros(2), self.clock()
         if name == "move_gimbal":
             assert self.zoom == 0, "moved while zoomed in"
             assert self.mode == "manual"

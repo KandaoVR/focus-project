@@ -148,8 +148,8 @@ class BrainTests(unittest.TestCase):
 
     def test_gestures_come_home_inside_the_envelope(self):
         for name, beats in MOVES.items():
-            self.assertEqual(beats[-1][:2], (0, 0), name)
-            self.assertTrue(all(abs(p) <= 36 and abs(t) <= 12 and h <= 2.5 for p, t, h in beats), name)
+            self.assertEqual(beats[-1][:2], (0, 34) if name == "yawn" else (0, 0), name)      # it stays down asleep
+            self.assertTrue(all(abs(p) <= 36 and abs(t) <= (34 if name in {"yawn", "wakes"} else 12) and h <= 2.5 for p, t, h in beats), name)
 
     def test_only_listens_when_spoken_to(self):
         self.assertIsNone(self.brain.hear("let's go dance tonight with everyone", 0, 1, 1))
@@ -176,6 +176,31 @@ class BrainTests(unittest.TestCase):
             self.people.tracks[0].seen = t * .1
             self.brain.tick(t * .1, True)
             self.assertIsNone(self.brain.playing)
+
+    def test_you_look_and_it_looks_back(self):
+        p = self.person(looking=True, turned_away=True)
+        self.brain.next_whim = 1e9
+        self.brain.whim(p, 9.)                         # idly busy with something else
+        p.seen = 10.
+        self.brain.tick(10., False)
+        self.assertEqual(self.brain.playing, "hm")
+        self.brain.play("dance", 20.)                  # but what you asked for is finished first
+        p.turned_away, p.seen = True, 20.1
+        self.brain.tick(20.1, False)
+        self.assertEqual(self.brain.playing, "dance")
+
+    def test_it_never_hides_from_you_by_itself(self):
+        p, seen = self.person(), set()
+        for i in range(6000):
+            t = i * .1
+            p.seen, self.brain.busy_at = t, t
+            if i % 80 == 0:
+                p.looking = not p.looking
+                p.turned_away = p.turned_away or not p.looking
+            self.brain.tick(t, True)
+            seen.add(self.brain.playing)
+        self.assertIn("hm", seen)
+        self.assertFalse(seen & {"caught", "who-me", "busy", "dare", "double-take"}, seen)
 
     def test_no_trick_twice_in_a_row(self):
         p, played = self.person(), []
@@ -211,11 +236,53 @@ class BrainTests(unittest.TestCase):
 
     def test_gets_bored_and_sleeps_alone(self):
         t, seen = 0, set()
-        while t < 200:
+        while t < 330:
             t += .1
             self.brain.tick(t, True)
             seen.add(self.brain.playing)
         self.assertTrue(self.brain.asleep)
+        self.assertIn("yawn", seen)
+        self.brain.bang(t)
+        self.assertTrue(self.brain.asleep)          # only words or a button
+        self.brain.wake_up(t)
+        self.assertEqual((self.brain.asleep, self.brain.playing), (False, "wakes"))
+
+
+class SleepTests(unittest.TestCase):
+    def test_asleep_nothing_goes_out_and_only_the_wake_word_wakes(self):
+        import queue
+        import threading
+        from focus.talk import Ears
+        from focus.wake import woken
+        for text in ("Hey Focus!", "hey, focus.", "Wake up!", "Weak up", "Please focus.", "Focus!"):
+            self.assertTrue(woken(text), text)
+        for text in ("I need to focus on this", "let's wrap it up", "make up your mind", "Folks, look"):
+            self.assertFalse(woken(text), text)
+        events, asked = queue.Queue(), []
+        ears = Ears(events)
+        ears.converse = lambda partial: self.fail("it opened a paid session while asleep")
+        ears.spot = lambda pcm: asked.append(len(pcm)) or ("wake up" if len(asked) == 2 else "")
+        ears.asleep.set()
+        noise = np.random.default_rng(1)
+        t = 0.
+        for burst in range(2):
+            for loud in [False] * 8 + [True] * 10 + [False] * 14:
+                tone = np.sin(np.arange(1600) * 2 * np.pi * 180 / 16000) * (6000 if loud else 0)
+                ears.audio.put((t, (tone + noise.normal(0, 20, 1600)).astype(np.int16).tobytes()))
+                t += .1
+        threading.Timer(1, ears.quit.set).start()
+        ears.session()
+        self.assertEqual(len(asked), 2)
+        self.assertEqual([events.get_nowait()[0] for _ in range(events.qsize())].count("wake"), 1)
+
+    def test_the_page_outlives_the_performance(self):
+        from focus.alive import Stage
+        stage = Stage()
+        self.assertEqual(stage.state()["power"], "starting")
+        stage.on.clear()
+        self.assertEqual(stage.state()["mode"], "off")
+        stage.leave()
+        self.assertTrue(stage.quit.is_set())
 
 
 DARK = dict(content=[dict(type="image", data=base64.b64encode(
@@ -325,13 +392,14 @@ class InspectTake(_Simulated):
         self.assertLess(far, -20)
         self.assertTrue(app.room.tracked)
 
+
+class LostTake(_Simulated):
     def test_it_does_not_clown_while_talking_or_swing_where_it_got_lost(self):
         app, _ = self.app()
         b = app.brain
         b.chat_at, b.next_whim, b.next_catch = self.now, 0, 0
         b.tick(self.now, False)
-        self.assertGreater(b.next_catch, self.now)
-        self.assertGreater(b.next_whim, self.now + 10)
+        self.assertGreater(b.next_whim, self.now + 5)
         self.assertEqual(b.safe(np.zeros(2), 34), 1)
         b.avoid.append(38.)
         self.assertEqual(b.safe(np.zeros(2), 34), -1)

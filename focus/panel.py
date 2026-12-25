@@ -11,10 +11,10 @@ from .alive import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic"}
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power"}
 
 
-def serve(app, port=8765):
+def serve(stage, port=8765):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -47,13 +47,16 @@ def serve(app, port=8765):
                 return self.reply(PAGE.with_name("face.js" if script else "face.html").read_bytes(),
                                   "text/javascript" if script else "text/html; charset=utf-8")
             if path == "/state":
-                return self.reply(json.dumps(app.snapshot_state()).encode())
+                return self.reply(json.dumps(stage.state()).encode())
+            app = stage.app
             if path == "/frame.jpg":
-                frame = app.frame
+                frame = app and app.frame
                 if frame is None:
                     return self.reply(b"", "image/jpeg", 204)
                 return self.reply(cv2.imencode(".jpg", frame)[1].tobytes(), "image/jpeg")
             if path == "/map.jpg":
+                if app is None:
+                    return self.reply(b"", "image/jpeg", 204)
                 return self.reply(cv2.imencode(".jpg", app.map_picture())[1].tobytes(), "image/jpeg")
             self.reply(b"{}", code=404)
 
@@ -63,18 +66,23 @@ def serve(app, port=8765):
             try:
                 size = min(int(self.headers.get("Content-Length", 0)), 16000)
                 data = json.loads(self.rfile.read(size))
+                app = stage.app
                 if self.path == "/feedback":
                     action, note = data["action"], data.get("note", "")
                     if action not in {"start", "send", "cancel"} or not isinstance(note, str):
                         raise ValueError
-                    app.events.put(("feedback", (action, note[:3000]), time.monotonic(), 0))
+                    if app:
+                        app.events.put(("feedback", (action, note[:3000]), time.monotonic(), 0))
                     return self.reply(b"{}")
                 name, arg = data["name"], data.get("arg")
                 if name not in ALLOWED or not (arg is None or isinstance(arg, str) and 0 < len(arg) <= 20):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 return self.reply(b"{}", code=400)
-            app.events.put(("panel", (name, arg), time.monotonic(), 0))
+            if app:
+                app.events.put(("panel", (name, arg), time.monotonic(), 0))
+            elif name == "power" and arg == "on":
+                stage.on.set()
             self.reply(b"{}")
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
