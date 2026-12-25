@@ -21,11 +21,13 @@ MEETING = Path(__file__).resolve().parent.parent / ".local" / "meeting"
 def check(status):
     if MEETING.exists():
         raise RuntimeError("Meeting mode enabled")
-    if (not status["device_connected"] or status["privacy_mode_active"] is not False
-            or status["is_upgrading"] or status["is_recording"]
-            or status["virtual_camera_enabled"] or not status["preview_enabled"]
-            or status["current_mode"] not in {"manual", "ai_tracking"}):
-        raise RuntimeError("Stand down. Check meeting, privacy, preview and Studio mode.")
+    wrong = [text for text, bad in (
+        ("camera disconnected", not status["device_connected"]), ("privacy mode", status["privacy_mode_active"] is not False),
+        ("firmware upgrade", status["is_upgrading"]), ("recording", status["is_recording"]),
+        ("virtual camera on", status["virtual_camera_enabled"]), ("preview off", not status["preview_enabled"]),
+        (f"mode {status['current_mode']}", status["current_mode"] not in {"manual", "ai_tracking"})) if bad]
+    if wrong:
+        raise RuntimeError(f"Stand down: {', '.join(wrong)}. Check Focus Studio.")
 
 
 class Studio:
@@ -135,7 +137,7 @@ class Studio:
         if not self.device:
             raise RuntimeError("No camera ID")
         before = self.call("get_camera_settings")
-        tracking = before["ai_tracking"]
+        tracking = before["ai_tracking"] or {"enabled": False}   # Studio can report null
         try:
             if tracking["enabled"]:
                 self.command("set_control_mode", mode="manual")
@@ -149,7 +151,10 @@ class Studio:
                     self.command("stop_move_gimbal")
                 finally:
                     if tracking["enabled"]:
-                        self.command("set_ai_tracking", **tracking)
+                        try:
+                            self.command("set_ai_tracking", **tracking)
+                        except (RuntimeError, TimeoutError) as error:   # must not hide why we stopped
+                            print(f"Could not switch Studio's own tracking back on: {error}")
             after = self.call("get_camera_settings")
             keys = ("ai_tracking", "control_mode", "preview_enabled", "zoom_level",
                     "resolution", "fps", "virtual_camera_enabled")

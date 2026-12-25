@@ -34,6 +34,7 @@ class Person:
     streak: int = 0
     votes: dict = field(default_factory=dict)
     checked: float = -9.
+    vector: np.ndarray | None = None
     mouth: np.ndarray | None = None
     talk: list = field(default_factory=list)  # (time, mouth motion)
 
@@ -57,14 +58,23 @@ class People:
         self.known = profiles() if known is None else known
         self.tracks = []
         self.count = 0
+        self.met = {}                  # id: face vector. Memory only, so you stay person 1 today
 
     def detect(self, frame):
         _, faces = self.detector.detect(frame)
         return [] if faces is None else list(faces)
 
-    def identify(self, frame, face):
-        v = self.recognizer.feature(self.recognizer.alignCrop(frame, face)).flatten()
-        v /= max(np.linalg.norm(v), 1e-9)
+    def recall(self, p, v):
+        """Seen this face earlier today? Then it is the same person, not a new one."""
+        if p.vector is None:
+            others = {t.id for t in self.tracks if t is not p and p.seen - t.seen < .7}
+            best = max((i for i in self.met if i not in others and i != p.id), key=lambda i: self.met[i] @ v, default=None)
+            if best is not None and self.met[best] @ v >= SAME:
+                self.tracks = [t for t in self.tracks if t is p or t.id != best]
+                p.id = best
+        p.vector = self.met[p.id] = v
+
+    def identify(self, v):
         scores = {name: float(np.median(vectors @ v)) for name, vectors in self.known.items()}
         best = max(scores, key=scores.get)
         return best if scores[best] >= SAME else "stranger"
@@ -84,6 +94,10 @@ class People:
                 elif dt >= .6:
                     p.velocity = 0
                 p.at, p.seen, p.box = at, now, face[:4]
+            elif not self.known and len(faces) == 1 and (gone := [p for p in self.tracks if now - p.seen > .3]):
+                # One face lost, one face found: the same person moved. Enrolled faces are checked properly instead.
+                p = max(gone, key=lambda p: p.seen)
+                p.at, p.seen, p.box, p.velocity = at, now, face[:4], 0
             else:
                 self.count += 1
                 p = Person(self.count, at, now, face[:4], now)
@@ -93,9 +107,14 @@ class People:
             self.look(p, turn_score(face), now)
             self.listen(p, frame, face, now)
             # Frontal faces only, and a little less often once settled.
-            if self.known and p.looking and now - p.checked > (2 if p.name else .4):
+            if p.looking and now - p.checked > (2 if p.name or not self.known and p.vector is not None else .4):
                 p.checked = now
-                who = self.identify(frame, face)
+                v = self.recognizer.feature(self.recognizer.alignCrop(frame, face)).flatten()
+                v = v / max(np.linalg.norm(v), 1e-9)
+                self.recall(p, v)
+                if not self.known:
+                    continue
+                who = self.identify(v)
                 p.votes = {k: v * .8 for k, v in p.votes.items()}
                 p.votes[who] = min(p.votes.get(who, 0) + 1, 4)
         self.tracks = [p for p in self.tracks if now - p.seen < 20]

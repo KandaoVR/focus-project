@@ -46,11 +46,19 @@ COMMANDS = [  # first match wins, so the ones that calm things down come first
     ("trick", r"\b(do a trick|trick|surprise me)\b|表演|来一个"),
     ("who", r"\bwho am i\b|\bdo you know me\b|我是谁|认识我"),
 ]
-LEFT_RIGHT = {"left", "right", "up", "down"}
+MODES = [  # before the name is stripped, "focus mode" contains it
+    ("meeting", r"\bmeeting mode\b|会议模式|开会模式"),
+    ("focus", r"\bfocus mode\b|专注模式"),
+    ("spontaneous", r"\b(spontaneous|playful|naughty|free) mode\b|\bbe yourself\b|自由模式|调皮模式"),
+]
+SWITCHES = {"meeting", "resume", "focus", "spontaneous", "stop", "sleep"}  # too costly to trigger by a passing mention
 
 
 def command(text):
     """(name, argument) for a known instruction, else None."""
+    for name, pattern in MODES:
+        if re.search(pattern, text.lower()):
+            return name, None
     clean = NAME.sub(" ", text.lower())
     clean = re.sub(r"[^\w\u4e00-\u9fff' ]", " ", clean)
     negated = re.search(r"\b(don'?t|do not|never)\b|别|不要", clean)
@@ -86,6 +94,8 @@ class Ears(threading.Thread):
         self.quit = threading.Event()
         self.partial = ""
         self.state = "starting"
+        self.converse = None           # opens a duplex session, when the mode wants one
+        self.link = None               # that session, while it is open
 
     @staticmethod
     def microphone():
@@ -130,8 +140,14 @@ class Ears(threading.Thread):
                 except queue.Empty:
                     continue
                 self.tap("mic", at - BLOCK / RATE, block)
+                wanted = self.converse is not None
+                if socket and getattr(socket, "duplex", False) != wanted:
+                    socket.close()
+                    socket = self.link = None
                 if self.muted():
                     gate.reset()
+                    if self.link:
+                        self.link.send(block, muted=True)   # keep its clock running
                     continue
                 kind, blocks = gate.feed(at, block)
                 self.level = gate.level
@@ -139,20 +155,25 @@ class Ears(threading.Thread):
                     self.events.put(("bang", gate.level, at, at))
                 if blocks and socket is None:
                     self.state = "connecting"
-                    socket = Transcript(self.events, self.heard)
+                    socket = self.converse(self.heard) if wanted else Transcript(self.events, self.heard)
+                    self.link = socket if wanted else None
                     opened = at
+                if self.link and not blocks:
+                    blocks = [block]        # it needs the pauses too, that is how it takes turns
                 for b in blocks:
                     socket.send(b)
                 if kind == "end":
                     socket.finalize(gate.started, at)
                 self.state = "hearing" if gate.open else "listening"
                 if socket and not gate.open:
-                    if at - gate.last > 45:
+                    quiet = time.monotonic() - self.link.active if self.link else at - gate.last
+                    if quiet > (60 if self.link else 45):
                         socket.close()
-                        socket = None  # stop paying for silence
+                        socket = self.link = None  # stop paying for silence
                     else:
                         socket.keepalive(at)
         finally:
+            self.link = None
             if socket:
                 socket.close()
 

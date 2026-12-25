@@ -113,24 +113,27 @@ class Things(threading.Thread):
 
     def run(self):
         while True:
-            frame, pose, focal, now = self.inbox.get()
+            frame, pose, focal, now, faces = self.inbox.get()
             try:
-                self.merge(self.detect(frame), pose, focal, now)
+                self.merge(self.detect(frame), pose, focal, now, faces)
             except Exception as error:
                 self.state = f"retrying ({type(error).__name__})"
 
-    def offer(self, frame, pose, focal, now, every=2.):
+    def offer(self, frame, pose, focal, now, faces=(), every=2.):
         if now - self.offered > every and self.inbox.empty() and self.is_alive():
             self.offered = now
-            self.inbox.put_nowait((frame, np.array(pose), focal, now))
+            self.inbox.put_nowait((frame, np.array(pose), focal, now, faces))
 
-    def merge(self, found, pose, focal, now):
+    def merge(self, found, pose, focal, now, faces=()):
         kept = []
         for label, score, box in sorted(found, key=lambda f: -f[1]):
             name = LABEL.get(label)
             w, h = box[2]-box[0], box[3]-box[1]
             if name is None or w*h > .45*640*360 or min(w, h) < 12:
                 continue
+            x, y = (box[0]+box[2])/2, (box[1]+box[3])/2
+            if any(f[0] < x < f[0]+f[2] and f[1] < y < f[1]+f[3] for f in faces):
+                continue            # glasses are not a phone
             # Two names for one object: the surer one wins.
             if any(overlap(box, b) > .5 for _, b in kept):
                 continue
@@ -143,8 +146,7 @@ class Things(threading.Thread):
             old = min((t for t in self.all if t.name == name and id(t) not in touched
                        and np.linalg.norm(t.at - at) < max(8, .6*max(*t.size, *size))),
                       key=lambda t: np.linalg.norm(t.at - at), default=None)
-            corners = lambda at, size: [*(at - size/2), *(at + size/2)]
-            if old is None and any(overlap(corners(at, size), corners(t.at, t.size)) > .4 for t in self.all):
+            if old is None and any(same(name, at, size, t) for t in self.all):
                 continue    # already has a name. If that one is wrong it fades, then this one gets in
             if old is None:
                 old = Thing(name, at, size, now, whole=whole)
@@ -163,7 +165,11 @@ class Things(threading.Thread):
             x, y = project(rays([[320, 180]], t.at, focal), pose, focal)[0]
             if np.linalg.norm(t.at - pose) < 40 and 60 < x < 580 and 50 < y < 310:
                 t.missed += 1
-        self.all = [t for t in self.all if t.missed < (3 if t.count < 2 else 12)]
+        kept = []
+        for t in sorted(self.all, key=lambda t: -t.count):      # boxes can drift into each other
+            if t.missed < (3 if t.count < 2 else 12) and not any(same(t.name, t.at, t.size, k) for k in kept):
+                kept.append(t)
+        self.all = kept
 
     def find(self, text, pose=(0, 0)):
         """The thing somebody means, nearest first."""
@@ -176,10 +182,18 @@ class Things(threading.Thread):
         return min(hits, key=lambda h: (-h[0], np.linalg.norm(h[1].at - pose)))[1] if hits else None
 
 
-def overlap(a, b):
+def same(name, at, size, t):
+    """One object, not two: much the same box, or the same name inside another."""
+    a, b = [*(at - size/2), *(at + size/2)], [*(t.at - t.size/2), *(t.at + t.size/2)]
+    return overlap(a, b) > .4 or name == t.name and overlap(a, b, True) > .6
+
+
+def overlap(a, b, of_smaller=False):
     w = min(a[2], b[2]) - max(a[0], b[0])
     h = min(a[3], b[3]) - max(a[1], b[1])
     if w <= 0 or h <= 0:
         return 0
     both = w * h
+    if of_smaller:
+        return both / min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1]))
     return both / ((a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - both)

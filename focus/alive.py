@@ -17,12 +17,13 @@ import cv2
 import numpy as np
 
 from .calls import Calls
+from .duplex import Duplex
 from .feedback import LIMIT, Recorder
 from .panorama import Panorama
 from .people import People
 from .slam import Map
-from .studio import MEETING, Studio
-from .talk import Ears, Mouth, addressed, command
+from .studio import MEETING, Studio, check
+from .talk import SWITCHES, Ears, Mouth, addressed, command
 from .things import Things
 
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
@@ -164,6 +165,7 @@ class Brain:
         self.glance_until = 0.
         self.things = None             # what the room contains, if a detector is running
         self.subject = None            # the thing being inspected
+        self.style = "spontaneous"     # or "focus": follows and obeys, starts nothing by itself
         self.talking = False           # somebody is speaking right now
         self.recent = deque(maxlen=2)
         self.last_company = now
@@ -275,6 +277,8 @@ class Brain:
         speaker = self.people.speaker(start, end, now)
         to_me = addressed(text) or now < self.listening_until or bool(speaker and speaker.looking)
         found = command(text)
+        if found and found[0] in SWITCHES and len(text) > 45:
+            found = None                # "we have a meeting later" is not an order
         # Alone with one person, "zoom into the mouse" can only be meant for us.
         alone = len([p for p in self.people.tracks if now - p.seen < 5]) == 1
         to_me = to_me or bool(alone and found and found[0] in {"look_me", "zoom_in", "zoom_out", "zoom_to"}
@@ -312,7 +316,7 @@ class Brain:
         return place if place is not None else self.things.find(text, self.room.pose) if self.things else None
 
     def obey(self, name, arg, now, speaker=None, text=None):
-        if name in {"meeting", "resume"}:
+        if name in {"meeting", "resume", "focus", "spontaneous"}:
             self.cancel()
             self.frozen = self.asleep = False
             return name
@@ -345,6 +349,11 @@ class Brain:
         elif name == "zoom_in":
             self.steps = deque([Step(pose, 4, "", 100)])
             self.current, self.playing = None, "zoom"
+        elif name == "closer":          # what they are holding up, just under the face
+            person = self.person(now)
+            at = person.at + [0, 7] if person else pose
+            self.steps = deque([Step(at, 3, "", 100), Step(person.at if person else pose, .2)])
+            self.current, self.playing = None, "inspect"
         elif name == "zoom_out":
             self.cancel()               # the lens follows
         elif name == "explore":
@@ -385,16 +394,23 @@ class Brain:
             return False
         self.rng.shuffle(fresh)
         self.inspect(sorted(fresh, key=lambda t: t.visited)[:self.rng.choice((1, 1, 2))], now, person.at if person else None)
-        if self.rng.random() < .3:
-            self.say(f"[you got curious and are zooming in on the {self.steps[0].name}. a tiny remark about it]")
+        if self.rng.random() < .85:
+            self.say(f"[you got curious by yourself and are zooming in on the {self.steps[0].name}. a playful remark about it]")
         return True
 
     def look(self, target, now, seconds):
         self.cancel()
         self.glance, self.glance_until = np.array(target, float), now + seconds
 
+    def overhear(self, text, now):
+        """Said while the live conversation is on. The model answers, the body just perks up."""
+        self.note(now, f"you: {text}")
+        self.mood.bump(.15)
+        self.last_company = now
+        self.asleep = False
+
     def bang(self, now):
-        if now < self.next_startle or self.frozen or self.reel:
+        if self.style == "focus" or now < self.next_startle or self.frozen or self.reel:
             return
         self.next_startle = now + 15
         self.asleep = False
@@ -438,6 +454,8 @@ class Brain:
         self.mood.tick(now, bool(visible))
         if visible:
             self.last_company = now
+        if self.style == "focus":
+            self.next_whim = self.next_catch = now + 4
         if self.talking:                 # listening beats clowning
             self.next_whim = max(self.next_whim, now + 4)
             self.next_catch = max(self.next_catch, now + 4)
@@ -540,6 +558,9 @@ class Alive:
         self.things = Things() if things else None
         if self.mouth:
             self.mouth.reach_for = self.reach_for
+        self.duplex = bool(ears and speak and not reel)
+        if self.duplex:
+            self.ears.converse = self.converse
         self.lens = 0                  # zoom level last sent
         self.lens_at = -9.
         for part in (self.ears, self.mouth):
@@ -633,7 +654,7 @@ class Alive:
         else:
             self.room.update(self.frame, [f[:4] for f in faces], guess, still)
             if self.things and still and self.room.tracked:
-                self.things.offer(self.frame, self.room.pose, focal, now)
+                self.things.offer(self.frame, self.room.pose, focal, now, [f[:4] for f in faces])
         self.live = self.frame, self.room.pose.copy(), self.room.matched[:120], focal
         arrived = self.people.update(self.frame, faces, self.room.pose, focal, now)
         return faces, arrived
@@ -714,12 +735,21 @@ class Alive:
                 if self.neck.aim(target, now, dead=2.5):
                     return
                 last = None
-        print(f"  skipped view {target}", flush=True)
+        r = self.room
+        print(f"  skipped view {target}: {'at' if r.tracked else 'lost near'} {r.pose.round(1)}, "
+              f"{r.points} details, {r.inliers} matched, {len(r.frames)} views", flush=True)
 
     def say(self, note, act=False):
         """Unprompted lines. Never over somebody else."""
         if self.brain.talking:
             return False
+        link = self.ears.link if self.ears else None
+        if link and not self.mouth.busy:
+            try:
+                link.remark(note.strip("[]"))
+                return True
+            except Exception:
+                return False            # it is closing. The next remark will do
         return bool(self.mouth and self.mouth.speak and self.mouth.say(self.scene() + note, act=act))
 
     def think(self, text, act=False):
@@ -735,6 +765,47 @@ class Alive:
         person = next(iter(self.people.visible(time.monotonic())), None)
         return (f"[Facts. Things you can see in the room: {seen or 'nothing you can name yet'}. "
                 f"In front of you: {'nobody' if person is None else 'a person looking at you' if person.looking else 'a person busy with their screen'}.] ")
+
+    def converse(self, partial):
+        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES)
+
+    def act(self, name, args):
+        """A tool call from the live conversation, on its thread. Queue the move, return the truth."""
+        value = str(next(iter(args.values()), ""))[:40].lower()
+        def do(*order):
+            self.events.put(("panel", order, time.monotonic(), 0))
+        if name == "look":
+            word = value.strip()
+            if word in {"left", "right", "up", "down"}:
+                do(word, None)
+                return f"Turning {word}."
+            if word in {"around", "room"}:
+                do("look_around", None)
+                return "Looking around."
+            if word in {"me", "person", "user", "you"}:
+                do("look_me", None)
+                return "Looking at them."
+            if word in {"this", "that", "it"}:
+                do("closer", None)
+                near = [t.name for t in (self.things.known if self.things else []) if np.linalg.norm(t.at - self.room.pose) < 20]
+                return f"Zoomed in on what they show. Cannot tell what it is, ask them. Known things nearby: {', '.join(near) or 'none'}."
+            if any(k in word or word in k for k in self.room.places):
+                do("look_place", word)
+                return f"Looking at {word}."
+            return self.reach_for(word)
+        if name == "gesture" and value in MOVES:
+            do(value, None)
+            return f"Doing {value}."
+        if name == "remember" and value:
+            do("remember", value[:20])
+            return f"Remembered this spot as {value[:20]}."
+        if name in {"zoom_out", "sleep"}:
+            do(name, None)
+            return "Done."
+        if name == "mode" and value in {"meeting", "focus", "spontaneous"}:
+            do(value, None)
+            return f"Switching to {value} mode."
+        return "You cannot do that."
 
     def reach_for(self, target):
         """Called from the mouth's thread. Queues the look, returns what is true."""
@@ -769,10 +840,16 @@ class Alive:
             elif kind == "said":
                 self.brain.note(now, f"says: {value}")
             elif kind == "panel":
-                self.change(value[0] if value[0] in {"meeting", "resume"} else
+                self.change(value[0] if value[0] in {"meeting", "resume", "focus", "spontaneous"} else
                             None if self.gate else self.brain.obey(*value, now), now)
             elif self.gate:
                 continue
+            elif kind == "chat":
+                self.recorder.add("you", start, repr(value))
+                self.brain.overhear(value, now)
+                found = command(value)
+                if found and found[0] == "stop" and len(value) < 25:   # too urgent for a round trip
+                    self.change(self.brain.obey("stop", None, now), now)
             elif kind == "bang":
                 self.brain.bang(now)
             elif kind == "gesture" and not self.brain.frozen:
@@ -804,8 +881,14 @@ class Alive:
                 self.neck.end = self.room.pose.copy()
         elif mode == "meeting":
             self.held = True
-        elif mode == "resume":
+        elif mode in {"resume", "focus", "spontaneous"}:
             self.held = False
+            if mode != "resume":
+                self.brain.style = mode
+                self.brain.cancel()
+                self.brain.note(now, f"{mode} mode")
+                if self.duplex:
+                    self.ears.converse = self.converse if mode == "spontaneous" else None
             MEETING.unlink(missing_ok=True)
             if self.gate == "taken over":
                 self.leave(now)
@@ -824,6 +907,12 @@ class Alive:
             self.enter(gate or "meeting", now)
             return
         self.brain.talking = bool(self.ears and self.ears.state == "hearing")
+        if self.ears and self.ears.link and now - self.told_at > 3:
+            self.told_at = now
+            try:
+                self.ears.link.tell(self.scene())
+            except Exception:
+                pass                    # it is closing
         moving = self.neck.moving(now)
         _, arrived = self.see(now, self.neck.expected(now), not moving)
         now = time.monotonic()
@@ -854,6 +943,7 @@ class Alive:
                 mic=round(self.ears.level) if self.ears else None))
 
     on_target = False
+    told_at = 0.
 
     def moved_base(self, now, moving):
         """Plenty of texture, nothing familiar: somebody moved us. Learn the new view."""
@@ -927,10 +1017,11 @@ class Alive:
         if b is None:
             return dict(mode="waking up", boot=self.boot)
         return dict(
-            boot=self.boot, bounds=self.bounds().tolist(),
+            boot=self.boot, style={None: b.style, "meeting": "meeting"}.get(self.gate, ""), bounds=self.bounds().tolist(),
             mode=self.gate or ("learning the room" if not self.ready else "frozen" if b.frozen else "asleep" if b.asleep else
                                f"reel: {b.stage}" if b.reel else b.playing or "watching"),
             mood=b.mood.word, energy=round(b.mood.energy, 2), fps=round(self.fps, 1),
+            aim=self.neck.end.round(1).tolist() if self.neck.moving(now) else None,
             pose=self.room.pose.round(1).tolist(), tracked=self.room.tracked, inliers=self.room.inliers,
             views=len(self.room.frames),
             places={k: np.round(v, 1).tolist() for k, v in list(self.room.places.items())},
@@ -953,7 +1044,21 @@ def main(args):
               if on and not os.getenv(k)]
     if needed:
         raise SystemExit(f"Set {' and '.join(needed)} first, for example by running in an interactive zsh.")
-    with Studio() as studio, studio.take():
+    with Studio() as studio:
+        for left in range(20, -1, -1):          # Studio's status flickers after a reconnect
+            try:
+                check(studio.call("get_device_status"))
+                break
+            except RuntimeError as error:
+                if not left:
+                    raise
+                print(f"Waiting · {error}", flush=True)
+                time.sleep(1)
+        perform(args, studio)
+
+
+def perform(args, studio):
+    with studio.take():
         app = Alive(studio, ears=args.voice, speak=args.speak, mischief=args.mischief, reel=args.reel,
                     reach=args.reach, things=not args.reel, brain=bool(os.getenv("OPENAI_API_KEY_9061")))
         signal.signal(signal.SIGTERM, lambda *_: app.stopping.set())

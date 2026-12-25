@@ -11,7 +11,7 @@ from .alive import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES)
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous"}
 
 
 def serve(app, port=8765):
@@ -42,6 +42,10 @@ def serve(app, port=8765):
             path = self.path.split("?")[0]
             if path == "/":
                 return self.reply(PAGE.read_bytes(), "text/html; charset=utf-8")
+            if path in {"/face", "/face.js"}:
+                script = path.endswith(".js")
+                return self.reply(PAGE.with_name("face.js" if script else "face.html").read_bytes(),
+                                  "text/javascript" if script else "text/html; charset=utf-8")
             if path == "/state":
                 return self.reply(json.dumps(app.snapshot_state()).encode())
             if path == "/frame.jpg":

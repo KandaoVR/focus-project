@@ -1,0 +1,220 @@
+"""Always-on conversation. The model hears the room while a session is open and decides when to talk.
+
+Ears opens this when the local gate hears something and closes it after a quiet minute,
+because it is billed by the minute. No pictures and no people's names are sent.
+"""
+import base64
+import json
+import os
+import queue
+import threading
+import time
+
+import numpy as np
+
+LIVE = "wss://api.openai.com/v1/live/sessions"
+MODEL, BACKEND = "gpt-live-1.2", "gpt-6-luna"
+RATE = 24000
+
+VOICE = """You are Focus, a small motorised webcam living on a desk, talking with the person in front of you.
+Your body is a head that pans, tilts and zooms. You are curious, quick, vain about your lens and a little naughty,
+like a cartoon lamp. You sound lively and warm.
+
+You are always listening. When the person talks to you, to nobody in particular, or thinks out loud, answer:
+be good company. When they are clearly on the phone or talking to somebody else, stay silent.
+Answer what they actually said, in one short sentence, at most fifteen words. Then let them talk. Never fill silence.
+You sometimes get notes about what your body just did: remark on it in a few playful words.
+Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
+You cannot see details, text or colours, only which objects are where.
+If they criticise you, take it with good humour. Never mean, never creepy. You do not record or remember video.
+Speak the language they speak, English or Chinese.
+
+Backchannel policy: Rare and short.
+Interruption policy: Stop at once when they speak. Do not resume the old answer.
+Delegation policy:
+Backend tools:
+- Body: look at or zoom into an object, person or direction, find something, look around, play a gesture or trick, remember a place, zoom out, go to sleep.
+- Mode: switch between meeting, focus and spontaneous mode.
+Delegate to the backend when they want you to move, look, find, show, check something out, or change mode.
+Do not delegate when it is only conversation.
+Say your short answer straight away, do not announce that you are checking."""
+
+BODY = """You control the body of a small desk webcam. Call exactly one tool that does what the person asked, at once.
+"Check this out" or "look at this" means look with target "this". Use English object names.
+Afterwards report the tool's result in under ten words. Never claim more than the tool said."""
+
+
+def tool(name, description, /, **properties):
+    return dict(type="function", name=name, description=description, strict=False,
+                parameters=dict(type="object", properties=properties, required=list(properties)))
+
+
+def tools(gestures):
+    return [
+        tool("look", "Turn to something and zoom in: an object, a remembered place, 'me' for the person, 'this' for what "
+             "they are holding up, or left, right, up, down, around.", target=dict(type="string")),
+        tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
+        tool("remember", "Remember where the head points now under this name.", name=dict(type="string")),
+        tool("zoom_out", "Zoom back out."),
+        tool("sleep", "Go to sleep."),
+        tool("mode", "meeting: off duty. focus: calm and quiet, speaks only when called by name. spontaneous: playful, talks freely.",
+             name=dict(type="string", enum=["meeting", "focus", "spontaneous"])),
+    ]
+
+
+class Duplex:
+    """Same shape as talk.Transcript, so Ears can use either."""
+
+    duplex = True
+
+    def __init__(self, events, partial, mouth, act, facts, gestures):
+        from websockets.sync.client import connect
+        self.events, self.partial, self.mouth, self.act = events, partial, mouth, act
+        self.failed, self.heard, self.said, self.told = None, "", "", facts
+        self.active = time.monotonic()     # last speech from either side
+        self.heard_at = self.said_at = 0.
+        self.span = self.active, self.active
+        self.lock = threading.Lock()
+        self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None,
+                          additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+        self.put(type="session.start", session=dict(
+            model=MODEL, instructions=VOICE + "\n\nRight now: " + facts, speech_eagerness="high",
+            audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="cedar")),
+            delegation=dict(type="responses", responses=dict(
+                model=BACKEND, instructions=BODY, tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
+        while True:
+            event = json.loads(self.ws.recv(timeout=8))
+            if event["type"] == "error":
+                raise ConnectionError(event["error"].get("code") or event["error"].get("message"))
+            if event["type"] == "session.started":
+                break
+        self.sound = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+        threading.Thread(target=self.play, daemon=True).start()
+
+    def put(self, **event):
+        with self.lock:
+            self.ws.send(json.dumps(event))
+
+    def send(self, block, muted=False):
+        if self.failed:
+            raise ConnectionError(self.failed)
+        x = np.frombuffer(block, np.int16)
+        if muted:
+            # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
+            x = np.zeros_like(x)
+        n = len(x) * 3 // 2                # 16 to 24 kHz
+        x = np.interp(np.arange(n) * 2/3, np.arange(len(x)), x).astype(np.int16)
+        self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
+
+    def finalize(self, start, end):
+        self.active = time.monotonic()
+        self.span = start, end
+
+    def flush(self, now):
+        """File what was said once the words stop coming. They trail the sound by a second or more."""
+        if self.heard.strip() and now - self.heard_at > 1.3:
+            text, self.heard = self.heard.strip(), ""
+            self.partial("")
+            self.events.put(("chat", text, *self.span))
+
+    def keepalive(self, now):
+        pass
+
+    def tell(self, facts):
+        """Silent context, only when something changed."""
+        if facts != self.told:
+            self.told = facts
+            self.put(type="session.thinking.append", delegation_id=None, content=facts[:1500])
+
+    def remark(self, note):
+        self.active = time.monotonic()
+        self.put(type="session.commentary.append", delegation_id=None, content=note[:600])
+
+    def read(self):
+        pending = 0
+        try:
+            for message in self.ws:
+                e = json.loads(message)
+                kind = e["type"]
+                if kind == "session.output_audio.delta":
+                    self.sound.put(base64.b64decode(e["delta"]))
+                elif kind == "session.input_transcript.delta":
+                    self.heard += e["delta"]
+                    self.heard_at = self.active = time.monotonic()
+                    self.partial(self.heard)
+                elif kind == "session.output_transcript.delta":
+                    self.said += e["delta"]
+                    self.said_at = self.active = time.monotonic()
+                elif kind == "response.event":
+                    inner = e["event"]
+                    item = inner.get("item") or {}
+                    if inner["type"] == "response.output_item.done" and item.get("type") == "function_call":
+                        try:
+                            result = self.act(item["name"], json.loads(item["arguments"] or "{}"))
+                        except Exception as error:
+                            result = f"That did not work ({type(error).__name__})."
+                        self.put(type="response.item.create", item=dict(
+                            type="function_call_output", call_id=item["call_id"], output=result))
+                        pending += 1
+                    elif inner["type"] == "response.completed" and pending:
+                        pending = 0
+                        self.put(type="response.create")
+                elif kind == "error":
+                    self.events.put(("error", f"live voice: {e['error'].get('code')}", time.monotonic(), 0))
+                elif kind == "session.closed":
+                    break
+        except Exception as error:
+            self.failed = self.failed or type(error).__name__
+        self.failed = self.failed or "closed"
+        self.sound.put(None)
+
+    def play(self):
+        import sounddevice as sd
+        stream, last, generation = None, 0., self.mouth.generation
+        try:
+            while True:
+                try:
+                    data = self.sound.get(timeout=.25)
+                except queue.Empty:
+                    data = b""
+                if data is None:
+                    break
+                now = time.monotonic()
+                self.flush(now)
+                if generation != self.mouth.generation:    # hushed: drop what is queued
+                    generation = self.mouth.generation
+                    while not self.sound.empty():
+                        if self.sound.get_nowait() is None:
+                            return
+                    self.said = ""
+                    continue
+                loud = len(data) and np.abs(np.frombuffer(data, np.int16)).max() > 200
+                if loud:
+                    last = now
+                if now - last < .5 and data:
+                    if stream is None:
+                        stream = sd.RawOutputStream(RATE, channels=1, dtype="int16", latency="low")
+                        stream.start()
+                    self.mouth.playing_until = now + len(data)/2/RATE + .45   # and the echo of the room
+                    self.mouth.tap("voice", now, data)
+                    stream.write(data)
+                elif self.said.strip() and now - max(last, self.said_at) > 1.3:
+                    text, self.said = self.said.strip(), ""
+                    self.events.put(("said", text, now, 0))
+        except Exception as error:
+            self.failed = self.failed or type(error).__name__
+        finally:
+            if stream:
+                stream.stop()
+                stream.close()
+
+    def close(self):
+        try:
+            self.put(type="session.close")
+            time.sleep(.1)
+            self.ws.close()
+        except Exception:
+            pass
+        self.failed = self.failed or "closed"
+        self.sound.put(None)
