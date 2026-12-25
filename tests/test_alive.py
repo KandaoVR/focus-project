@@ -1,7 +1,9 @@
+import base64
 import random
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from focus.alive import MOVES, Alive, Brain
@@ -216,6 +218,10 @@ class BrainTests(unittest.TestCase):
         self.assertTrue(self.brain.asleep)
 
 
+DARK = dict(content=[dict(type="image", data=base64.b64encode(
+    cv2.imencode(".jpg", np.zeros((360, 640, 3), np.uint8))[1].tobytes()).decode())])
+
+
 class _Simulated(unittest.TestCase):
     """Real loop, real SLAM, pretend room. Time is faked so this runs fast."""
 
@@ -283,12 +289,36 @@ class InspectTake(_Simulated):
         def each(t):
             zooms.append((t, self.studio.zoom, *self.studio.pose()))
         self.step(app, 7, each)                                # the simulator fails if it moves while zoomed
-        close = [z for z in zooms if z[1] == 100]
+        close = [z for z in zooms if z[1] > 0]
         self.assertLess(close[0][0], 3)
         np.testing.assert_allclose(close[-1][2:], thing.at, atol=4.5)
         self.assertEqual(self.studio.zoom, 0)
         np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
         self.assertIn("air conditioner (right)", app.scene())
+
+    def test_a_dropped_zoom_out_is_asked_again(self):
+        app, _ = self.app()
+        app.brain.next_whim = 1e9
+        app.brain.obey("zoom_in", None, self.now)
+        self.step(app, 1.5)
+        self.studio.deaf = 2
+        app.brain.obey("left", None, self.now)                 # the simulator fails if it turns while zoomed
+        far = min(r[1] for r in self.step(app, 6))             # it comes home again after the glance
+        self.assertEqual(self.studio.zoom, 0)
+        self.assertLess(far, -20)
+        self.assertTrue(app.room.tracked)
+
+    def test_lost_means_hold_still(self):
+        app, _ = self.app()
+        self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]     # a hand over the lens
+        self.step(app, 2)
+        app.brain.play("dance", self.now)
+        self.step(app, 3)
+        mark = len(self.studio.log)
+        for name in ("dance", "who-me"):
+            app.brain.play(name, self.now)
+            self.step(app, 4)
+        self.assertNotIn("move_gimbal", [n for _, n, _ in self.studio.log[mark:]])
 
     def test_a_call_ends_the_close_up(self):
         app, _ = self.app()

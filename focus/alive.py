@@ -29,6 +29,7 @@ from .things import Things
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
+CLOSE = 70      # a close-up that keeps some room around the thing
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
 def travel_time(degrees):
@@ -208,7 +209,7 @@ class Brain:
         things = things if isinstance(things, list) else [things]
         self.glance = None
         back = np.array(self.room.pose if back is None else back, float)
-        self.steps = deque(Step(t.at.copy(), hold, t.name, 100) for t in things)
+        self.steps = deque(Step(t.at.copy(), hold, t.name, CLOSE) for t in things)
         self.steps.append(Step(back, .2))
         self.current, self.playing = None, "inspect"
         for t in things:
@@ -352,7 +353,7 @@ class Brain:
         elif name == "closer":          # what they are holding up, just under the face
             person = self.person(now)
             at = person.at + [0, 7] if person else pose
-            self.steps = deque([Step(at, 3, "", 100), Step(person.at if person else pose, .2)])
+            self.steps = deque([Step(at, 3, "", CLOSE), Step(person.at if person else pose, .2)])
             self.current, self.playing = None, "inspect"
         elif name == "zoom_out":
             self.cancel()               # the lens follows
@@ -563,6 +564,7 @@ class Alive:
             self.ears.converse = self.converse
         self.lens = 0                  # zoom level last sent
         self.lens_at = -9.
+        self.lens_sure = True          # the camera confirmed it
         for part in (self.ears, self.mouth):
             if part:
                 part.tap = self.recorder.add
@@ -626,7 +628,7 @@ class Alive:
         self.s.command("set_control_mode", mode="manual")
         self.gate = None
         self.room.tracked = False       # Studio moved the head, so find ourselves again
-        if self.ears:
+        if self.ears and not self.mic_off:
             self.ears.enabled.set()
         self.brain.next_whim = now + 6
         self.brain.note(now, "off duty, back to mischief")
@@ -645,7 +647,7 @@ class Alive:
 
     def see(self, now, guess=None, still=True):
         self.frame = self.snapshot()
-        if now - self.lens_at < LENS:
+        if not self.lens_sure:
             return [], []               # this frame may be from either side of a zoom
         faces = self.people.detect(self.frame)
         focal = self.room.focal * (1 + ZOOM * self.lens)
@@ -662,10 +664,20 @@ class Alive:
     def set_lens(self, level, now):
         if level != self.lens:
             self.s.call("set_zoom", level=level)
-            self.lens, self.lens_at = level, now
+            self.lens, self.lens_at, self.lens_sure = level, now, False
+
+    def check_lens(self, now):
+        """Studio sometimes drops a zoom command. Believe the camera, not the order."""
+        if self.lens_sure or now - self.lens_at < LENS:
+            return
+        self.lens_sure = abs(self.s.call("get_camera_settings")["zoom_level"] - self.lens) < 2
+        if not self.lens_sure:
+            self.s.call("set_zoom", level=self.lens)
+            self.lens_at = now
 
     def zoomed(self, now):
-        return self.lens > 0 or now - self.lens_at < LENS
+        """Anything but certainly wide. The head and the map wait for this."""
+        return self.lens > 0 or not self.lens_sure
 
     # Waking up
 
@@ -741,8 +753,8 @@ class Alive:
 
     def say(self, note, act=False):
         """Unprompted lines. Never over somebody else."""
-        if self.brain.talking:
-            return False
+        if self.brain.talking or self.mouth and self.mouth.silent:
+            return False                # muted, it also keeps its remarks to itself
         link = self.ears.link if self.ears else None
         if link and not self.mouth.busy:
             try:
@@ -799,7 +811,14 @@ class Alive:
         if name == "remember" and value:
             do("remember", value[:20])
             return f"Remembered this spot as {value[:20]}."
-        if name in {"zoom_out", "sleep"}:
+        if name == "zoom_out":
+            do(name, None)
+            end = time.monotonic() + 3
+            time.sleep(.3)
+            while self.zoomed(time.monotonic()) and time.monotonic() < end:
+                time.sleep(.05)
+            return "The camera did not zoom out yet. Say so." if self.zoomed(time.monotonic()) else "Zoomed out, confirmed by the camera."
+        if name == "sleep":
             do(name, None)
             return "Done."
         if name == "mode" and value in {"meeting", "focus", "spontaneous"}:
@@ -839,7 +858,11 @@ class Alive:
                 self.brain.note(now, value)
             elif kind == "said":
                 self.brain.note(now, f"says: {value}")
+            elif kind == "panel" and value[0] in {"voice", "mic"}:
+                self.toggle(*value, now)
             elif kind == "panel":
+                if value[0] == "zoom_out" and self.lens_sure:   # asked by hand: never assume it is wide already
+                    self.lens, self.lens_sure, self.lens_at = 0, False, now - LENS
                 self.change(value[0] if value[0] in {"meeting", "resume", "focus", "spontaneous"} else
                             None if self.gate else self.brain.obey(*value, now), now)
             elif self.gate:
@@ -871,6 +894,21 @@ class Alive:
             self.recorder.send(now, note)
         elif action == "cancel":
             self.recorder.cancel()
+
+    def toggle(self, what, setting, now):
+        """The two mute buttons."""
+        off = setting == "off"
+        if what == "voice" and self.mouth:
+            self.mouth.silent = off
+            if off:
+                self.mouth.hush()
+        elif what == "mic" and self.ears:
+            self.mic_off = off
+            if off:
+                self.ears.enabled.clear()
+            elif not self.gate:
+                self.ears.enabled.set()
+        self.brain.note(now, f"{'voice' if what == 'voice' else 'microphone'} {'muted' if off else 'on'}")
 
     def change(self, mode, now):
         if mode == "stop":
@@ -919,12 +957,11 @@ class Alive:
         self.neck.arrived(now)
         self.recorder.add("frame", now, self.frame)
         self.moved_base(now, moving)
-        target = self.brain.tick(now, self.on_target, arrived)
+        target = self.steady(now, moving, self.brain.tick(now, self.on_target, arrived))
         self.on_target = False
-        # In: two quick steps, a cartoon "ooh". Out: at once, then the head may move.
-        want = self.brain.zoom
-        if want < self.lens or want > self.lens and now - self.lens_at > .12:
-            self.set_lens(min(want, self.lens + 50), now)
+        if self.lens_sure:
+            self.set_lens(self.brain.zoom, now)
+        self.check_lens(now)
         if target is not None and not self.zoomed(now):
             # Beats without a hold run into each other instead of settling.
             self.neck.quick = bool(self.brain.playing and self.brain.current and self.brain.current.hold == 0)
@@ -943,7 +980,27 @@ class Alive:
                 mic=round(self.ears.level) if self.ears else None))
 
     on_target = False
+    mic_off = False
+    sure, sure_at, retreated = np.zeros(2), 0., False
     told_at = 0.
+
+    def steady(self, now, moving, target):
+        """Lost means no acting. Go back once to where we last knew the room, then hold still."""
+        if self.room.tracked or self.zoomed(now):
+            self.sure_at, self.retreated = now, False
+            if self.room.tracked:
+                self.sure = self.room.pose.copy()
+            return target
+        if now - self.sure_at < 1.5:
+            return target
+        if self.brain.playing or self.brain.glance is not None:
+            self.brain.cancel()
+            self.brain.glance = None
+        if moving or self.retreated:
+            return None
+        self.retreated = True
+        self.brain.note(now, "lost its bearings, going back and holding still")
+        return self.sure
 
     def moved_base(self, now, moving):
         """Plenty of texture, nothing familiar: somebody moved us. Learn the new view."""
@@ -971,8 +1028,13 @@ class Alive:
             print("Loading the eye for things", flush=True)
             self.things.prepare()
         zoom = self.s.call("get_camera_settings")["zoom_level"]
-        self.lens = zoom
+        self.lens = -1                 # unknown, so ask for wide and wait until it is
         self.set_lens(0, time.monotonic())
+        for _ in range(12):
+            time.sleep(LENS + .05)
+            self.check_lens(time.monotonic())
+            if self.lens_sure:
+                break
         self.wake()
         for thread in (self.ears, self.mouth):
             if thread:
@@ -1035,6 +1097,7 @@ class Alive:
             mic=round(self.ears.level) if self.ears else 0,
             recording=dict(on=self.recorder.on, seconds=min(round(self.recorder.elapsed(now)), LIMIT),
                            limit=LIMIT, saving=self.recorder.saving, last=self.recorder.last),
+            muted=bool(self.mouth and self.mouth.silent), mic_off=self.mic_off,
             speaking=bool(self.mouth and self.mouth.busy),
             log=[(round(t - now, 1), text) for t, text in list(b.log)[-12:]])
 

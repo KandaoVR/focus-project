@@ -11,7 +11,7 @@ from .alive import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous"}
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic"}
 
 
 def serve(app, port=8765):

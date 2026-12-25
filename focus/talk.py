@@ -320,6 +320,7 @@ class Mouth(threading.Thread):
         self.inbox = queue.Queue(maxsize=1)  # a stale joke is worse than none
         self.generation = 0
         self.playing_until = 0.
+        self.silent = False            # muted: replies still arrive as text
         self.quit = threading.Event()
         self.state = "ready"
         self.reach_for = lambda target: f"You cannot find a {target}. Say so."
@@ -406,6 +407,8 @@ class Mouth(threading.Thread):
                         stream.close()
                         stream = None
                     continue  # drain the socket quietly
+                if event["type"] == "response.output_audio.delta" and self.silent:
+                    continue
                 if event["type"] == "response.output_audio.delta":
                     if stream is None:
                         import sounddevice as sd

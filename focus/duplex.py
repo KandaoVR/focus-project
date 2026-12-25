@@ -192,6 +192,8 @@ class Duplex:
                 loud = len(data) and np.abs(np.frombuffer(data, np.int16)).max() > 200
                 if loud:
                     last = now
+                if self.mouth.silent:
+                    data = b""
                 if now - last < .5 and data:
                     if stream is None:
                         stream = sd.RawOutputStream(RATE, channels=1, dtype="int16", latency="low")

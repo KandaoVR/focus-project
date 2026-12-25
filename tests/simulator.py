@@ -53,6 +53,7 @@ class FakeStudio:
         self.t = -9.
         self.log = []
         self.zoom = 0
+        self.deaf = 0                  # drop this many zoom commands, as Studio does
 
     def pose(self, at=None):
         t = (self.clock() if at is None else at) - self.t - .33
@@ -65,7 +66,12 @@ class FakeStudio:
             return dict(dict(device_connected=True, is_upgrading=False, privacy_mode_active=False,
                              virtual_camera_enabled=False, preview_enabled=True, current_mode=self.mode), **self.status)
         if name == "set_zoom":
-            self.zoom = args["level"]
+            if self.deaf:
+                self.deaf -= 1
+            else:
+                self.zoom = args["level"]
+        if name == "get_camera_settings":
+            return dict(zoom_level=self.zoom)
         if name == "move_gimbal":
             assert self.zoom == 0, "moved while zoomed in"
             assert self.mode == "manual"

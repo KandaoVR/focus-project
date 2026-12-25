@@ -35,7 +35,7 @@ button,label.m{font:inherit;color:var(--ink);cursor:pointer}
 label.m{display:block;border:1px solid var(--line);border-radius:12px;padding:9px 13px;background:var(--card)}label.m input{position:absolute;opacity:0}
 label.m b{display:block;font-size:15px}label.m small{font-size:12.5px;color:var(--dim)}
 label.m:has(:checked){background:var(--lime);border-color:var(--lime);color:#14230a}label.m:has(:checked) small{color:#33511a}
-#acts{display:grid;grid-template-columns:1fr 1fr;gap:6px}#stop{background:var(--coral);color:#26100a;border:0;font-weight:600;font-size:15px;padding:11px;width:100%}
+#mutes{display:grid;grid-template-columns:1fr 1fr;gap:6px}#mutes .off{border-color:var(--coral);color:var(--coral)}#acts{display:grid;grid-template-columns:1fr 1fr;gap:6px}#stop{background:var(--coral);color:#26100a;border:0;font-weight:600;font-size:15px;padding:11px;width:100%}
 #right{overflow:auto}#fb{margin-top:auto;padding:12px 14px;display:grid;gap:8px}#fb.on{border-color:#ff5247}#fbs{color:var(--dim);font-size:13px}#fbo{display:grid;grid-template-columns:1fr 1fr;gap:6px}#fbo[hidden]{display:none}
 #rec i{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff5247;margin-right:8px}
 textarea{grid-column:1/-1;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;resize:none}#send{background:var(--lime);color:#14230a;border:0}
@@ -48,7 +48,7 @@ textarea{grid-column:1/-1;font:inherit;color:var(--ink);background:var(--bg);bor
 <div class="col" id="mid"><section class="card" id="face"><canvas id="f" role="img" aria-label="Focus's face"></canvas><a href="/face" target="focus-face">Full screen ↗</a></section><section class="card" id="map-card"><div id="cap"><h2>Room map</h2><span>Click a box and it goes to look</span><span id="track" role="status"></span></div>
 <div id="stage"><div id="room"><img id="map" alt="Stitched panorama of the room with the live view inside"><div id="boxes"></div><div id="pins"></div></div></div></section></div>
 <div class="col" id="right"><fieldset id="modes"><legend><h2>Mode</h2></legend></fieldset>
-<button id="stop" class="b">Stop moving</button><section><h2>Ask it to</h2><div id="acts"></div></section>
+<div id="mutes"><button id="voice" class="b"></button><button id="micb" class="b"></button></div><button id="stop" class="b">Stop moving</button><section><h2>Ask it to</h2><div id="acts"></div></section>
 <section class="card" id="fb"><button id="rec" class="b"><i></i>Record feedback</button><span id="fbs" role="status"></span>
 <div id="fbo" hidden><textarea id="note" rows="2" maxlength="3000" placeholder="What felt off? Or just say it" aria-label="Feedback note"></textarea><button id="send" class="b">Send</button><button id="drop" class="b">Cancel</button></div></section></div>
 <script type="module">
@@ -61,6 +61,8 @@ for(const[n,t,d]of[['spontaneous','Spontaneous','Listens, chats and plays'],['fo
 const button=(t,f)=>{const b=document.createElement('button');b.className='b';b.textContent=t;b.onclick=f;$('acts').append(b)}
 for(const[t,n]of[['Look at me','look_me'],['Look around','look_around'],['Get curious','explore'],['Trick','trick'],['Dance','dance'],['Double take','double-take'],['Who, me?','who-me'],['Sleep','sleep']])button(t,()=>act(n))
 button('Zoom out',()=>act('zoom_out'));button('Name spot',()=>{const n=prompt('Name this place');if(n)act('remember',n.trim().toLowerCase().slice(0,20))})
+for(const[id,n]of[['voice','voice'],['micb','mic']])$(id).onclick=()=>act(n,$(id).classList.contains('off')?'on':'off')
+const mute=(id,off,on,no)=>{const b=$(id);b.classList.toggle('off',off);if(b.textContent!==(off?no:on))b.textContent=off?no:on}
 $('stop').onclick=()=>act('stop')
 const fb=action=>fetch('/feedback',{method:'POST',body:JSON.stringify({action,note:$('note').value})})
 $('rec').onclick=()=>{$('note').value='';fb('start')};$('send').onclick=()=>fb('send');$('drop').onclick=()=>fb('cancel')
@@ -88,7 +90,7 @@ async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s
  $('stats').textContent=`${s.mood} · zoom ${s.zoom}x · ${s.things.length} things · ${s.fps.toFixed(0)} fps`
  if(Date.now()-picked>1500){for(const m of document.querySelectorAll('[name=m]'))m.checked=m.value===s.style}
  const text=s.log.map(l=>l[1]).join('\n');if(text!==logged){logged=text;$('log').replaceChildren(...s.log.map(([,x])=>{const l=document.createElement('li'),m=x.match(/^(you|says|hears [^:]*): (.*)$/s);l.textContent=m?m[2]:x;if(m)l.className=m[1]==='says'?'focus':'you';return l}));$('log').scrollTop=1e6}
- $('ears').textContent=s.speaking?'Speaking':s.ears==='off'?'Microphone off':s.hearing||{listening:'Listening',hearing:'Hearing you',connecting:'Connecting'}[s.ears]||s.ears;$('mic').value=s.mic;rec(s.recording,s.style==='meeting');draw(s)}
+ $('ears').textContent=s.speaking?'Speaking':s.ears==='off'?'Microphone off':s.hearing||{listening:'Listening',hearing:'Hearing you',connecting:'Connecting'}[s.ears]||s.ears;$('mic').value=s.mic;mute('voice',s.muted,'Mute voice','Unmute voice');mute('micb',s.mic_off,'Mute mic','Unmute mic');rec(s.recording,s.style==='meeting');draw(s)}
  const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now();const m=new Image;m.onload=()=>$('map').src=m.src;m.src='/map.jpg?'+Date.now()}catch{face.set('asleep');$('mode').textContent='not running'}setTimeout(tick,120)}
 tick()
 </script></html>
