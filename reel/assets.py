@@ -6,8 +6,8 @@ from pathlib import Path
 import urllib.request
 
 HERE = Path(__file__).resolve().parent / "renders/assets"
-MODELS = dict(book_encyclopedia_set_01="2k", potted_plant_04="2k", stationery_supplies="2k")
-TEXTURES = dict(oak_veneer_01="4k", beige_wall_001="4k")
+MODELS = dict(book_encyclopedia_set_01="2k", potted_plant_04="2k", stationery_supplies="2k", rubber_duck_toy="2k")
+TEXTURES = dict(oak_veneer_01="4k", beige_wall_001="4k", black_walnut_veneer_01="4k")
 HDRIS = dict(studio_small_09="4k", photo_studio_loft_hall="2k")
 
 

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from adbeats import CLOSE, CRASH, FRAMES, GLOW, HEAD, SHADOW, WIDE
 from kit import aim, pivot, render, setup, solid
 from product import AXIS, build, dust, shader
+from walker import walker
 
 here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -76,35 +77,10 @@ top = rest(scan("book_encyclopedia_set_01", lambda n: n.endswith("book13")), .18
 rest(scan("potted_plant_04"), .184, .30, top, 40)
 rest(scan("stationery_supplies", lambda n: n.endswith("pencil_used")), -.105, .10, 0, 62)
 
-# Somebody. Only the sun sees them: an outline parallel to the wall, so the wall shows exactly this drawing.
-# One unit is the height of a head, the chin is at 0. Both outlines have the same points, so one turns into the other.
-PROFILE = [(-1.15, -4), (-1.1, -1.6), (-.88, -.80), (-.50, -.45), (-.36, -.05), (-.45, .14), (-.50, .35), (-.44, .76), (-.27, .95), (-.05, 1.03), (.27, .88), (.375, .62), (.36, .50),
-           (.52, .31), (.41, .25), (.44, .15), (.38, .08), (.37, -.03), (.10, -.10), (.08, -.35), (.33, -.75), (.70, -1.4), (.75, -4)]
-FACING = [*PROFILE[:4],                                   # only the head turns, the body stays side on
-          *((x - .11, z) for x, z in [(-.25, -.18), (-.35, .07), (-.43, .32), (-.40, .74), (-.25, .95), (0, 1.03), (.25, .95), (.40, .74),
-                                      (.41, .60), (.455, .48), (.44, .33), (.39, .21), (.35, .07), (.29, -.03), (.25, -.18)]), *PROFILE[19:]]
-HEAD_SIZE, AWAY = .095, .5                               # metres; how far in front of the wall they walk
+# Somebody. Only the sun sees them.
+AWAY = .5                                                # metres in front of the wall
 SUN = Vector((.62, .70, -.33)).normalized()
-
-
-def outline(points):
-    """Catmull-Rom through the points."""
-    p = np.array([points[0], *points, points[-1]], float)
-    t = np.linspace(0, 1, 10, endpoint=False)[:, None]
-    curve = [.5*(2*b + (c-a)*t + (2*a-5*b+4*c-d)*t**2 + (3*b-a-3*c+d)*t**3) for a, b, c, d in zip(p, p[1:], p[2:], p[3:])]
-    return [(x*HEAD_SIZE, 0, z*HEAD_SIZE) for x, z in np.concatenate(curve)]
-
-
-mesh = bpy.data.meshes.new("Walker")
-mesh.from_pydata(outline(PROFILE), [], [range(10*(len(PROFILE)-1))])
-walker = bpy.data.objects.new("Walker", mesh)
-scene.collection.objects.link(walker)
-for ray in ("camera", "diffuse", "glossy", "transmission"):
-    setattr(walker, f"visible_{ray}", False)
-walker.shape_key_add(name="Profile")
-facing = walker.shape_key_add(name="Facing")
-for point, co in zip(facing.data, outline(FACING)):
-    point.co = co
+walker, facing = walker()
 
 # Light: a low sun through a window, and the room behind the camera
 bpy.ops.object.light_add(type="SUN")

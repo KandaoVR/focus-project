@@ -111,3 +111,26 @@ uv run --project .. python adcut.py                            # sound, lens blo
 [product.py](../reel/product.py) is the Focus, measured off Kandao's own turntable film. Its height (79 mm) is an estimate. [adbeats.py](../reel/adbeats.py) is the beat sheet. The walker is an outline that only the sun can see, so there is no computer-made person to look fake.
 
 What made it look real, in order of effect: the true shape of the product, real-world scale, scanned surfaces, one low sun through a window, an 85–100 mm lens focused on the glass, and a little grain and bloom at the end. Method from [codex-blender-skill](https://github.com/zwl0520/codex-blender-skill), [claude-blender-skills](https://github.com/mromidev/claude-blender-skills) and [blender-skills](https://github.com/arjun988/blender-skills). Scans by [Poly Haven](https://polyhaven.com), CC0.
+
+## Four short ones
+
+Same accurate Focus, four different jokes. No text except the title, and subtitles where somebody speaks.
+
+| Film | What happens |
+| --- | --- |
+| `pads` | A wall of fifteen plays a beat. The one in the middle cannot count. Everybody turns to look. |
+| `statues` | Red light, green light, against three rubber ducks. Where did they go? |
+| `stack` | A tower grows on its head, one block a beat. Then a ball rolls by. |
+| `secret` | It only beeps while you are in the room. Then the door shuts. |
+
+```bash
+cd reel
+python3 assets.py
+./run.sh stacksim.py                                           # the fall of the tower, real physics, four seconds
+uv run --project .. --extra voice python voices.py renders/voices   # the lines of secret, a few cents, once
+./run.sh pads.py --draft --out renders/draft 20 90 170 215 305 # quick look
+caffeinate -i ./run.sh pads.py 1-336                           # statues 1-336, stack 1-346, secret 1-408
+uv run --project .. python short.py pads                       # sound, finish, renders/focus-pads.mp4 and a cover
+```
+
+Each film is a beat sheet (`padsbeats.py` and so on) and a scene. [stage.py](../reel/stage.py) is what they share, [short.py](../reel/short.py) has the sound. The voices in `secret` are AI voices, so say so in the post.

@@ -4,14 +4,13 @@
 """
 from functools import partial
 from pathlib import Path
-import subprocess
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from adbeats import CLOSE, CRASH, FRAMES, GLOW, HEAD, TITLE, WIDE
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from finish import encode, finish
 from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
 
 here = Path(__file__).resolve().parent / "renders"
@@ -21,49 +20,9 @@ if missing := [f.name for f in frames.values() if not f.exists()]:
     raise SystemExit(f"{len(missing)} frames missing, first {missing[0]}. Run: ./run.sh ad.py 1-{FRAMES}")
 
 
-def font(size, weight):
-    f = ImageFont.truetype("/System/Library/Fonts/SFNS.ttf", size)
-    f.set_variation_by_name(weight)
-    return f
-
-
-title, link = font(112, "Semibold"), font(40, "Regular")
-rng = np.random.default_rng(3)
-y, x = np.mgrid[-1:1:1920j, -1:1:1080j]
-VIGNETTE = (1 - .20 * np.clip((x*x*.5 + y*y*.8), 0, 1.3) ** 1.5)[..., None].astype(np.float32)
-SHADE = np.clip((760 - np.arange(1920)) / 460, 0, 1)[:, None, None].astype(np.float32)
-
-
-def ease(n, a, b, k=8):
-    v = float(np.clip(min((n - a + 1) / k, (b - n) / k), 0, 1))
-    return v * v * (3 - 2*v)
-
-
-def film(picture, shade):
-    """What a lens and a sensor add: bright things bleed, corners fall off, and nothing is ever perfectly clean."""
-    a = np.asarray(picture, np.float32) / 255
-    bright = Image.fromarray(np.uint8(255 * np.clip((a.max(2, keepdims=True) - .55) * 2, 0, 1) * a)).resize((270, 480), Image.BILINEAR)
-    glow = sum(np.asarray(bright.filter(ImageFilter.GaussianBlur(r)).resize((1080, 1920), Image.BICUBIC), np.float32) * w / 255 for r, w in ((4, .10), (20, .10)))
-    a = (1 - (1 - a) * (1 - glow)) * VIGNETTE * (1 - shade * .6 * SHADE)
-    noise = Image.fromarray(np.uint8(np.clip(128 + 40*rng.normal(size=(1920, 1080)), 0, 255))).filter(ImageFilter.GaussianBlur(.6))
-    noise = (np.asarray(noise, np.float32)[..., None] - 128) / 40 * .022
-    a += noise * (.35 + np.sqrt(np.clip(a, 0, 1)) * (1 - a) * 1.6)
-    return Image.fromarray(np.uint8(np.clip(a, 0, 1) * 255 + .5))
-
-
-def draw(n):
-    picture = film(Image.open(frames[n]).convert("RGB"), ease(n, TITLE - 6, FRAMES + 99, 20))
-    layer = Image.new("RGBA", picture.size, (255, 255, 255, 0))
-    d = ImageDraw.Draw(layer)
-    for text, face, at, a, b, k in (("Project Focus", title, 330, TITLE, FRAMES + 99, 14), ("github.com/initialneil/focus-project", link, 440, TITLE + 12, FRAMES + 99, 14)):
-        if (v := ease(n, a, b, k)) > 0:
-            d.text((540, at), text, font=face, anchor="mm", fill=(255, 255, 255, int(240 * v)))
-    return Image.alpha_composite(picture.convert("RGBA"), layer).convert("RGB")
-
-
 if only:
     for n in only:
-        draw(n).save(here / f"adcut_{n:04d}.png")
+        finish(frames[n], n, TITLE).save(here / f"adcut_{n:04d}.png")
     raise SystemExit
 
 mix = np.zeros((RATE * FRAMES // FPS, 2))
@@ -96,16 +55,5 @@ for f, note in ((TITLE, 830.6), (TITLE + 6, 1108.7), (TITLE + 12, 1396.9)):
     at(f, bell(note, 2.4), .06)
 save(mix, here / "advert.wav")
 
-out = here / "focus-advert.mp4"
-encode = subprocess.Popen(f"ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgb24 -s 1080x1920 -r {FPS} -i - -i".split() + [
-    str(here / "advert.wav"), "-shortest", *"-vf scale=out_color_matrix=bt709 -af loudnorm=I=-16:TP=-1.5:LRA=11 -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p "
-    "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac -b:a 192k -ar 48000 -movflags +faststart".split(), str(out)], stdin=subprocess.PIPE)
-for n in frames:
-    done = draw(n)
-    if n == 318:
-        done.save(here / "focus-advert-cover.jpg", quality=95)
-    encode.stdin.write(done.tobytes())
-encode.stdin.close()
-if encode.wait():
-    raise SystemExit("ffmpeg failed")
-print(out)
+finish(frames[318], 318, TITLE).save(here / "focus-advert-cover.jpg", quality=95)
+encode((finish(f, n, TITLE) for n, f in frames.items()), here / "advert.wav", here / "focus-advert.mp4")
