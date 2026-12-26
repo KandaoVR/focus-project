@@ -73,6 +73,7 @@ class Alive:
             self.mouth.reach_for = self.reach_for
         self.duplex = bool(ears and speak and not reel)
         self.history = deque(maxlen=24)
+        self.did = deque(maxlen=5)     # tool calls and what came of them
         if self.duplex:
             self.ears.converse = self.converse
         self.lens = 0                  # zoom level last sent
@@ -176,7 +177,7 @@ class Alive:
         else:
             self.room.update(self.frame, [f[:4] for f in faces], guess, still)
             if self.things and still and self.room.tracked:
-                self.things.offer(self.frame, self.room.pose, focal, now, [f[:4] for f in faces])
+                self.things.offer(self.frame, self.room.pose, focal, now, [f[:4] for f in faces], self.sharp)
         self.live = self.frame, self.room.pose.copy(), self.room.matched[:120], focal
         arrived = self.people.update(self.frame, faces, self.room.pose, focal, now)
         return faces, arrived
@@ -357,17 +358,35 @@ class Alive:
             pan, tilt = at - self.room.pose
             return " and ".join(w for w in ("left" if pan < -8 else "right" if pan > 8 else "",
                                             "up" if tilt < -8 else "down" if tilt > 8 else "") if w) or "ahead"
-        seen = ", ".join(f"{t.name} ({side(t.at)})" for t in (self.things.known if self.things else [])[:14])
+        seen = ", ".join(f"{t.name} #{t.id} ({side(t.at)}{': ' + t.about if t.about else ''})" for t in (self.things.known if self.things else [])[:14])
         person = next(iter(self.people.visible(time.monotonic())), None)
         return (f"[Facts. Things you can see in the room: {seen or 'nothing you can name yet'}. "
                 f"In front of you: {'nobody' if person is None else 'a person looking at you' if person.looking else 'a person busy with their screen'}.] ")
 
+    def context(self):
+        """For the part that decides what the body does: the room, the talk so far, and what it just did."""
+        talk = "\n".join(f"{'They' if role == 'user' else 'You'}: {text}" for at, role, text in list(self.history)[-8:] if time.monotonic() - at < 300)
+        return (f"Notes. {self.scene()}\nThe conversation so far:\n{talk or '(just started)'}\n"
+                f"What you did last:\n{chr(10).join(self.did) or '(nothing yet)'}")
+
+    def missing(self, target):
+        known = ", ".join(f"{t.name} #{t.id}{': ' + t.about if t.about else ''}" for t in (self.things.known if self.things else []))
+        return f"Failed: nothing called {target}. You know: {known or 'nothing yet'}. Look at one of these by number if it is what they mean, else say you cannot find it."
+
     def converse(self, partial):
         # A session closes after a quiet minute. What was said lives on here, in memory only.
         recent = [(role, text) for at, role, text in self.history if time.monotonic() - at < 1800]
-        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES, recent)
+        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES, recent, self.context())
 
     def act(self, name, args):
+        """One tool call, remembered."""
+        result = self.carry_out(name, args)
+        what = " ".join([name, *map(str, args.values())])[:80]
+        self.did.append(f"{what} -> {result}")
+        self.events.put(("tool", self.did[-1], time.monotonic(), 0))
+        return result
+
+    def carry_out(self, name, args):
         """A tool call from the live conversation, on its thread. Queue the move, return the truth."""
         value = str(next(iter(args.values()), ""))[:40].lower()
         def do(*order):
@@ -453,7 +472,7 @@ class Alive:
         """Called from the mouth's thread. Queues the look, returns what is true."""
         thing = self.things.find(target, self.room.pose) if self.things else None
         if thing is None:
-            return f"You cannot find a {target} in the room. Say so honestly."
+            return self.missing(target)
         self.events.put(("inspect", thing, time.monotonic(), 0))
         saw = self.close_up(f"Describe the {target} in the middle of this picture in a few words: kind and colour.")
         return f"You found the {thing.name} and zoomed in on it." + (f" Up close: {saw}" if saw else "")
@@ -474,7 +493,7 @@ class Alive:
                     person = self.brain.person(now)
                     self.brain.inspect(value, now, person.at if person else None, 2.5)
                 continue
-            if kind in {"heard", "said", "bang", "gesture", "panel"}:
+            if kind in {"heard", "said", "bang", "gesture", "panel", "tool"}:
                 # Filed when spoken, not when the transcript arrived.
                 self.recorder.add({"heard": "you", "said": "focus"}.get(kind, kind), start,
                                   f"{value!r}, transcribed {now - end:.1f} s after you finished" if kind == "heard" else repr(value))
@@ -649,6 +668,7 @@ class Alive:
             self.told_at = now
             try:
                 self.ears.link.tell(self.scene())
+                self.ears.link.brief(self.context())
             except Exception:
                 pass                    # it is closing
         moving = self.neck.moving(now)
@@ -734,8 +754,8 @@ class Alive:
         if self.things:
             print("Loading the eye for things", flush=True)
             self.things.prepare()
-        if self.eyes:
-            self.eyes.prepare()
+        if self.eyes and self.eyes.prepare() and self.things:
+            self.things.describe = self.eyes.ask
         if self.wake_word:
             self.wake_word.prepare()
         zoom = self.s.call("get_camera_settings")["zoom_level"]
@@ -841,6 +861,8 @@ def main(args):
     if needed:
         raise SystemExit(f"Set {' and '.join(needed)} first, for example by running in an interactive zsh.")
     stage = Stage()
+    if args.off and not args.no_panel:
+        stage.on.clear()
     signal.signal(signal.SIGTERM, stage.leave)
     signal.signal(signal.SIGINT, stage.leave)
     if not args.no_panel:

@@ -15,7 +15,7 @@ import numpy as np
 from .sounds import CHARACTERS
 
 LIVE = "wss://api.openai.com/v1/live/sessions"
-MODEL, BACKEND = "gpt-live-1.2", "gpt-6-luna"
+MODEL, BACKEND, EFFORT = "gpt-live-1.2", "gpt-6-luna", "low"
 RATE = 24000
 OWED = 15.       # seconds after your words, a remark or a finished look in which it may start to talk
 
@@ -30,6 +30,8 @@ Never start a conversation and never comment unasked. Unwanted chatter while the
 Answer what they actually said, in one short sentence, at most fifteen words. Then let them talk. Never fill silence.
 Keep the thread. Until a question is really answered, it stays open. If they correct a detail, such as which controller it is,
 use the correction and answer the open question again without being asked. Asked to guess, name one concrete guess.
+"Turn", "closer", "over there" are about the thing you were just talking about: pass that thing on when you delegate.
+Things carry numbers such as #4 to tell them apart. Never say a number aloud, say what it shows or where it is.
 A note about your body never replaces an answer you owe.
 You sometimes get notes about what your body just did: remark on it in a few playful words.
 Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
@@ -52,15 +54,25 @@ A guess about something current deserves a search first.
 Do not delegate when it is only conversation.
 Say your short answer straight away, do not announce that you are checking."""
 
-BODY = """You control the body of a small desk webcam, and you can search the web. Call exactly one tool that does what the person asked, at once.
+BODY = """You control the body of a small desk webcam, and you can search the web. Call the one tool that does what the person asked, at once.
+If it reports that it failed, try once more in another way.
 Which game, film, song or product it could be, what is popular, what is new: that is a web search, not a look. The camera cannot know it.
 Guess which game they play: search for the most talked about games on that console now, then name one as your guess.
+You hear speech, so a request arrives in pieces, with mistakes and corrections. Read the pieces together with the notes below.
+"Turn", "turn over there", "go on", "closer", "zoom in", "look at it" name no object: they mean the thing the talk is about. Call look with its number.
+Only turn left, right or around when they say that direction and there is nothing they want you to look at.
+Things have numbers such as "picture #4". Choose by what it shows and where it is, and call look with "picture #4".
+To answer what a thing looks like, look at it. see only knows what is in front of the camera right now.
 For anything else current or factual, search the web once. Search for the topic only, never for details about the person or their room.
 If they corrected a detail, redo the request that was open with the correction. Asked for a guess, give one concrete guess.
 "Check this out" or "look at this" means look with target "this". Use English object names.
 A question about what they hold or show means look with target "this". Any other question about how things look means see.
 After a search, answer in one short sentence with the answer itself, no links.
-Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said."""
+Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said. Never say the numbers aloud."""
+
+
+def body(notes):
+    return BODY + time.strftime("\nToday is %d %B %Y.\n\n") + notes
 
 
 def tool(name, description, /, **properties):
@@ -71,7 +83,7 @@ def tool(name, description, /, **properties):
 def tools(gestures):
     return [
         dict(type="web_search"),
-        tool("look", "Turn to something and zoom in: an object, a remembered place, 'me' for the person, 'this' for what "
+        tool("look", "Turn to something and zoom in: an object with its number such as 'picture #4', a remembered place, 'me' for the person, 'this' for what "
              "they are holding up, or left, right, up, down, around.", target=dict(type="string")),
         tool("see", "Look at the current picture and answer a question about it.", question=dict(type="string", description="In English, about the picture")),
         tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
@@ -90,10 +102,11 @@ class Duplex:
 
     duplex = True
 
-    def __init__(self, events, partial, mouth, act, facts, gestures, history=()):
+    def __init__(self, events, partial, mouth, act, facts, gestures, history=(), notes=""):
         from websockets.sync.client import connect
         self.events, self.partial, self.mouth, self.act = events, partial, mouth, act
         self.failed, self.heard, self.said, self.told = None, "", "", facts
+        self.briefed = notes
         self.active = time.monotonic()     # last speech from either side
         self.heard_at = self.said_at = 0.
         self.asked = -99.                  # last time something called for an answer
@@ -111,7 +124,7 @@ class Duplex:
                     type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
                 audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
                 delegation=dict(type="responses", responses=dict(
-                    model=BACKEND, instructions=BODY + time.strftime("\nToday is %d %B %Y."), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort="none")))))
+                    model=BACKEND, instructions=body(notes), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort=EFFORT)))))
             while True:
                 event = json.loads(self.ws.recv(timeout=8))
                 if event["type"] == "error":
@@ -168,6 +181,12 @@ class Duplex:
         if facts != self.told:
             self.told = facts
             self.notes.put(dict(type="session.thinking.append", delegation_id=None, content=facts[:1500]))
+
+    def brief(self, notes):
+        """What the part that moves the body should know. It does not hear the conversation the way the voice does."""
+        if notes != self.briefed:
+            self.briefed = notes
+            self.notes.put(dict(type="session.update", session=dict(delegation=dict(type="responses", responses=dict(instructions=body(notes))))))
 
     def remark(self, note):
         if self.failed:

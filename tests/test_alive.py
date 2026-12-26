@@ -15,7 +15,7 @@ from focus.people import People, Person
 from focus.slam import Map, bearing
 from focus.sounds import CUES, GESTURES, Sounds, Syllables
 from focus.talk import Gate, addressed, command
-from focus.things import Things
+from focus.things import Thing, Things
 from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
 
 
@@ -374,7 +374,7 @@ class InspectTake(_Simulated):
         np.testing.assert_allclose(close[-1][2:], thing.at, atol=4.5)
         self.assertEqual(self.studio.zoom, 0)
         np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
-        self.assertIn("air conditioner (right)", app.scene())
+        self.assertRegex(app.scene(), r"air conditioner #\d+ \(right\)")
 
     def test_a_dropped_zoom_out_is_asked_again(self):
         app, _ = self.app()
@@ -512,6 +512,30 @@ class CharacterTake(_Simulated):
         app.cue("idea")
         app.hum(40, 1)
         self.assertEqual(heard, [])
+
+
+class TellingApartTests(unittest.TestCase):
+    def test_two_pictures(self):
+        things = Things()
+        halo = Thing("picture", np.array([-27., -3]), np.array([8., 10]), count=3, about="a woman with a yellow halo above lotus flowers")
+        red = Thing("picture", np.array([5., -3]), np.array([8., 10]), count=3, about="a red round emblem")
+        things.all = [red, halo]
+        self.assertIs(things.find(f"picture #{halo.id}"), halo)
+        self.assertIs(things.find("the picture of the woman"), halo)
+        self.assertIs(things.find("lotus"), halo)
+        self.assertIs(things.find("red emblem"), red)
+        self.assertIs(things.find("picture"), red)      # nothing else to go by: the nearest
+        self.assertIsNone(things.find("wall"))
+        self.assertIsNone(things.find("picture #9999"))
+
+    def test_describes_each_thing_once(self):
+        things, asked = Things(), []
+        things.describe = lambda crop, question: asked.append(crop.shape) or "red. "
+        for _ in range(4):
+            things.merge([("mug", .9, np.array([100, 100, 160, 180]))], np.zeros(2), FOCAL, 0.)
+            things.study(np.zeros((1080, 1920, 3), np.uint8))
+        self.assertEqual((len(asked), things.known[0].about), (1, "red"))
+        self.assertGreater(asked[0][0], 240)            # cut from the sharp picture
 
 
 class SoundTests(unittest.TestCase):

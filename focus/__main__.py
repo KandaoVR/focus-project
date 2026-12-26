@@ -40,6 +40,7 @@ def main():
     alive.add_argument("--seconds", type=float, help="stop after this long")
     alive.add_argument("--port", type=int, default=8765)
     alive.add_argument("--no-panel", action="store_true")
+    alive.add_argument("--off", action="store_true", help="open the page only, wait for Turn on")
     parser.add_argument("--name", help="who to enroll or forget")
     parser.add_argument("--left", action="store_true", help="mirror the peek")
     args = parser.parse_args()

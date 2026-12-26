@@ -4,8 +4,10 @@ Optional: needs the "things" extra. Without it Focus only knows places you teach
 """
 from dataclasses import dataclass, field
 import hashlib
+import itertools
 import os
 import queue
+import re
 import threading
 import urllib.request
 
@@ -58,6 +60,9 @@ class Thing:
     missed: int = 0
     whole: bool = True             # not cut off by the edge of the view
     visited: float = field(default=-1e9)
+    id: int = field(default_factory=itertools.count(1).__next__)      # two pictures need telling apart
+    about: str = ""                # what a closer look said, "a woman with a yellow halo"
+    box: object = None             # where it was in the last picture, while that is being looked at
 
 
 class Things(threading.Thread):
@@ -68,6 +73,7 @@ class Things(threading.Thread):
     def __init__(self, detect=None):
         super().__init__(daemon=True)
         self.detect = detect
+        self.describe = None           # (picture, question) to words
         self.inbox = queue.Queue(maxsize=1)
         self.all = []
         self.offered = 0.
@@ -114,18 +120,30 @@ class Things(threading.Thread):
     def run(self):
         while not self.quit:
             try:
-                frame, pose, focal, now, faces = self.inbox.get(timeout=1)
+                frame, pose, focal, now, faces, sharp = self.inbox.get(timeout=1)
             except queue.Empty:
                 continue
             try:
                 self.merge(self.detect(frame), pose, focal, now, faces)
+                self.study(frame if sharp is None else sharp)
             except Exception as error:
                 self.state = f"retrying ({type(error).__name__})"
 
-    def offer(self, frame, pose, focal, now, faces=(), every=2.):
+    def offer(self, frame, pose, focal, now, faces=(), sharp=None, every=2.):
         if now - self.offered > every and self.inbox.empty() and self.is_alive():
             self.offered = now
-            self.inbox.put_nowait((frame, np.array(pose), focal, now, faces))
+            self.inbox.put_nowait((frame, np.array(pose), focal, now, faces, sharp))
+
+    def study(self, sharp):
+        """A few words about one thing in this picture that has none yet."""
+        new = next((t for t in self.known if t.box is not None and t.whole and not t.about), None)
+        if new is None or self.describe is None:
+            return
+        scale = sharp.shape[1] / 640
+        x0, y0, x1, y1 = new.box
+        pad = .1 * max(x1-x0, y1-y0)
+        crop = sharp[max(0, int((y0-pad)*scale)):int((y1+pad)*scale), max(0, int((x0-pad)*scale)):int((x1+pad)*scale)]
+        new.about = self.describe(crop, f"This is a {new.name}. Say in at most eight words what it shows or looks like, with its colours.").strip(" .")[:70]
 
     def merge(self, found, pose, focal, now, faces=()):
         kept = []
@@ -141,6 +159,8 @@ class Things(threading.Thread):
             if any(overlap(box, b) > .5 for _, b in kept):
                 continue
             kept.append((name, box))
+        for t in self.all:
+            t.box = None
         touched = set()
         for name, box in kept:
             at = bearing([(box[0]+box[2])/2, (box[1]+box[3])/2], pose, focal)
@@ -160,6 +180,7 @@ class Things(threading.Thread):
                     old.at, old.size = old.at + blend*(at-old.at), old.size + blend*(size-old.size)
                     old.whole = whole
                 old.count, old.missed = old.count + 1, 0
+            old.box = box
             touched.add(id(old))
         # Should have been in view and was not, again and again: it is gone.
         for t in self.all:
@@ -177,12 +198,22 @@ class Things(threading.Thread):
     def find(self, text, pose=(0, 0)):
         """The thing somebody means, nearest first."""
         text = f" {(text or '').lower()} "
+        number = re.search(r"#\s*(\d+)", text)
+        if number:
+            return next((t for t in self.known if t.id == int(number[1])), None)
         def said(word):
             return word in text if not word.isascii() else f" {word} " in text or f" {word}s " in text
         # Longest word first, so "laptop keyboard" is not the laptop.
         hits = [(max((len(w) for w in WORDS[t.name] if said(w)), default=0), t) for t in self.known]
         hits = [h for h in hits if h[0]]
-        return min(hits, key=lambda h: (-h[0], np.linalg.norm(h[1].at - pose)))[1] if hits else None
+        if not hits:                    # "the lotus", "the scooter"
+            hits = [(0, t) for t in self.known if self.shared(t, text)]
+        return min(hits, key=lambda h: (-h[0], -self.shared(h[1], text), np.linalg.norm(h[1].at - pose)))[1] if hits else None
+
+    @staticmethod
+    def shared(thing, text):
+        """Words of the request that are in what we know about it."""
+        return len({w for w in re.findall(r"[a-z]{3,}", text)} & set(re.findall(r"[a-z]{3,}", thing.about.lower())) - {"the", "and", "with"})
 
 
 def same(name, at, size, t):
