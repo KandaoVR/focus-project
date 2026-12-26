@@ -3,11 +3,13 @@
     uv run python reel/sound.py OUT.wav        beats match the frame numbers in build.py
 """
 from functools import partial
+from pathlib import Path
 import sys
 
 import numpy as np
 
-from synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
 
 FRAMES = 288
 mix = np.zeros((int(RATE * FRAMES / FPS), 2))

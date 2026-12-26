@@ -344,6 +344,7 @@ class Mouth(threading.Thread):
         self.inbox = queue.Queue(maxsize=1)  # a stale joke is worse than none
         self.generation = 0
         self.playing_until = 0.
+        self.sounds = None             # who it sounds like. None is the plain voice
         self.silent = False            # muted: replies still arrive as text
         self.quit = threading.Event()
         self.state = "ready"
@@ -363,6 +364,16 @@ class Mouth(threading.Thread):
         """Drop anything queued, in flight or playing."""
         self.generation += 1
         self.playing_until = 0.
+        if self.sounds:
+            self.sounds.stop()
+
+    def voiced(self, data):
+        """What to send to the speaker for this piece of speech. A wordless character plays notes and the words stay silent."""
+        if self.sounds and self.sounds.wordless:
+            self.sounds.speak(data)
+            return bytes(len(data))     # keeps the time
+        self.tap("voice", time.monotonic(), data)
+        return data
 
     def run(self):
         used = time.monotonic()
@@ -450,8 +461,7 @@ class Mouth(threading.Thread):
                     for i in range(0, len(data), 4800):  # 100 ms slices stay interruptible
                         if generation != self.generation:
                             break
-                        self.tap("voice", time.monotonic(), data[i:i+4800])
-                        stream.write(data[i:i+4800])
+                        stream.write(self.voiced(data[i:i+4800]))
                 elif event["type"] in {"response.output_audio_transcript.done", "response.output_text.done"}:
                     text = event.get("transcript") or event.get("text", "")
                     self.events.put(("said", text.strip(), time.monotonic(), 0))

@@ -1,4 +1,4 @@
-"""Finish the advert: sound, a little lens and film, three lines of text.
+"""Finish the advert: sound, a little lens and film, the title.
 
     uv run --project .. python adcut.py [FRAME ...]     renders/ad -> renders/focus-advert.mp4, or stills to check
 """
@@ -11,7 +11,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from adbeats import CLOSE, CRASH, FRAMES, GLOW, HEAD, TITLE, WIDE
-from synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
 
 here = Path(__file__).resolve().parent / "renders"
 only = [int(a) for a in sys.argv[1:]]
@@ -26,7 +27,7 @@ def font(size, weight):
     return f
 
 
-title, line, link = font(112, "Semibold"), font(50, "Medium"), font(40, "Regular")
+title, link = font(112, "Semibold"), font(40, "Regular")
 rng = np.random.default_rng(3)
 y, x = np.mgrid[-1:1:1920j, -1:1:1080j]
 VIGNETTE = (1 - .20 * np.clip((x*x*.5 + y*y*.8), 0, 1.3) ** 1.5)[..., None].astype(np.float32)
@@ -54,8 +55,7 @@ def draw(n):
     picture = film(Image.open(frames[n]).convert("RGB"), ease(n, TITLE - 6, FRAMES + 99, 20))
     layer = Image.new("RGBA", picture.size, (255, 255, 255, 0))
     d = ImageDraw.Draw(layer)
-    for text, face, at, a, b, k in (("You walk by. It watches.", line, 1560, WIDE + 28, CLOSE - 8, 8), ("“Who, me? I wasn’t looking.”", line, 1560, CLOSE + 16, CRASH, 5),
-                                    ("Project Focus", title, 330, TITLE, FRAMES + 99, 14), ("github.com/initialneil/focus-project", link, 440, TITLE + 12, FRAMES + 99, 14)):
+    for text, face, at, a, b, k in (("Project Focus", title, 330, TITLE, FRAMES + 99, 14), ("github.com/initialneil/focus-project", link, 440, TITLE + 12, FRAMES + 99, 14)):
         if (v := ease(n, a, b, k)) > 0:
             d.text((540, at), text, font=face, anchor="mm", fill=(255, 255, 255, int(240 * v)))
     return Image.alpha_composite(picture.convert("RGBA"), layer).convert("RGB")

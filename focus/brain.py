@@ -212,6 +212,7 @@ class Brain:
             self.note(now, "listens, but that was not meant for it")
             if self.playing is None and not self.frozen and not self.asleep and self.people.visible(now) and self.rng.random() < .3:
                 self.play("nod", now)
+                self.idle = True
             return None
         self.mood.bump(.15)
         self.last_company = now
@@ -366,6 +367,7 @@ class Brain:
         self.asleep, self.asleep_at, self.mood.energy = True, now, .1
         if not self.frozen:
             self.play("yawn", now, self.room.places["home"])
+            self.idle = now - self.busy_at >= 1
         self.note(now, "falls asleep")
 
     def wake_up(self, now):

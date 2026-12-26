@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from beats import BACK, DARK, FRAMES, HEAD, MEETING, OVER, POV, TRICK, WAKE
-from synth import FPS, RATE, band, bell, clock, fade, put, save, servo, tick
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, tick
 
 here = Path(__file__).resolve().parent / "renders"
 frames = [here / f"demo/frame_{n:04d}.png" for n in range(1, FRAMES + 1)]

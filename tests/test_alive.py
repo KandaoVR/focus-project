@@ -13,6 +13,7 @@ from focus.brain import MOVES, Brain
 from focus.calls import is_call
 from focus.people import People, Person
 from focus.slam import Map, bearing
+from focus.sounds import CUES, GESTURES, Sounds, Syllables
 from focus.talk import Gate, addressed, command
 from focus.things import Things
 from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
@@ -486,6 +487,62 @@ class ButtonTake(_Simulated):
             app.events.put(("panel", ("focus", None), self.now, 0))
             self.step(app, .5)
             self.assertEqual((app.brain.frozen, app.brain.asleep, app.brain.style), (False, False, "focus"))
+
+
+class CharacterTake(_Simulated):
+    def test_sounds_only_when_welcome(self):
+        app, _ = self.app()
+        app.mouth = type("Mouth", (), dict(silent=False, busy=False, speak=True, hush=lambda s: None, say=lambda s, *a, **k: False))()
+        app.sounds, heard = Sounds("focus"), []
+        app.sounds.play = lambda sound, gain, delay=0.: heard.append(gain)
+        app.neck.on_move = app.hum
+        app.events.put(("panel", ("nod", None), self.now, 0))
+        self.step(app, 3)
+        self.assertGreater(len(heard), len(CUES["yes"]))    # the notes and the motor
+        app.events.put(("panel", ("character", "marin"), self.now, 0))
+        self.step(app, .3)
+        heard.clear()
+        app.events.put(("panel", ("nod", None), self.now, 0))
+        self.step(app, 3)
+        self.assertEqual((heard, app.settings["character"]), ([], "marin"))
+        app.sounds.character = "duck"
+        self.studio.status = dict(virtual_camera_enabled=True)
+        self.step(app, 1)
+        heard.clear()
+        app.cue("idea")
+        app.hum(40, 1)
+        self.assertEqual(heard, [])
+
+
+class SoundTests(unittest.TestCase):
+    def test_syllables_become_notes(self):
+        t = np.arange(24000) / 24000
+        low, high = (np.sin(2*np.pi*f*t) * (np.sin(2*np.pi*2.5*t) > 0) * .3 for f in (160, 360))   # two beats and a half a second
+        beats = []
+        for voice in (low, high):
+            ear, pcm = Syllables(), (voice * 32767).astype(np.int16).tobytes()
+            found = [b for i in range(0, len(pcm), 1000) for b in ear.feed(pcm[i:i+1000])]
+            self.assertIn(len(found), (3, 4))
+            beats.append(found[-1][1])
+        self.assertLess(beats[0] + .4, beats[1])
+        self.assertEqual(Syllables().feed(bytes(48000)), [])
+
+    def test_rings_out_and_stops(self):
+        self.assertTrue(set(GESTURES) <= set(MOVES) | {"inspect"} and set(GESTURES.values()) <= set(CUES))
+        for who in ("focus", "duck"):
+            s = Sounds(who)
+            s.sound = lambda: None
+            s.cue("idea")
+            self.assertTrue(s.busy)
+            self.assertGreater(np.abs(s.mix(48000)).max(), .05)
+            s.mix(96000)
+            self.assertEqual(s.ringing, [])
+            s.cue("idea")
+            s.stop()
+            self.assertFalse(s.busy or s.mix(480).any())
+        s.off = True
+        s.cue("idea")
+        self.assertEqual(s.ringing, [])
 
 
 class LineTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Sound for the films, made from numbers. No samples, so nothing to license."""
+"""Sounds made from numbers, for the films and for the app. No samples, so nothing to license."""
 import wave
 
 import numpy as np

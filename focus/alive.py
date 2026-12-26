@@ -22,10 +22,11 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
-from .neck import GAIN, Neck
+from .neck import GAIN, LATENCY, Neck
 from .panorama import Panorama
 from .people import People
 from .slam import Map, bearing
+from .sounds import CHARACTERS, GESTURES, Sounds
 from .studio import MEETING, Studio, check
 from .talk import Ears, Mouth, command
 from .things import Things
@@ -52,7 +53,12 @@ class Alive:
         self.neck = Neck(studio, self.room, (reach, 22))
         self.events = queue.Queue()
         self.mouth = Mouth(self.events, [g for g in MOVES if g != "classic"], speak) if speak or (ears and brain) else None
-        self.ears = Ears(self.events, muted=lambda: bool(self.mouth and self.mouth.busy)) if ears else None
+        self.sounds = Sounds() if speak and not reel else None
+        if self.mouth:
+            self.mouth.sounds = self.sounds
+        if self.sounds:
+            self.neck.on_move = self.hum
+        self.ears = Ears(self.events, muted=lambda: bool(self.mouth and self.mouth.busy or self.sounds and self.sounds.busy)) if ears else None
         self.recorder = Recorder()
         self.things = Things() if things else None
         self.eyes = Eyes() if things and speak else None
@@ -72,7 +78,7 @@ class Alive:
         self.lens = 0                  # zoom level last sent
         self.lens_at = -9.
         self.lens_sure = True          # the camera confirmed it
-        for part in (self.ears, self.mouth):
+        for part in (self.ears, self.mouth, self.sounds):
             if part:
                 part.tap = self.recorder.add
         self.calls = Calls() if watch_calls else None
@@ -245,7 +251,7 @@ class Alive:
             if name == "stop" or (name, arg) == ("power", "off"):
                 self.s.call("stop_move_gimbal")
                 raise RuntimeError("Stopped before it knew the room")
-            if name in {"mic", "voice"}:
+            if name in {"mic", "voice", "character"}:
                 self.settings[name] = arg
             elif name in MODES:
                 self.held = name == "meeting"
@@ -405,6 +411,9 @@ class Alive:
         if name == "sleep":
             do(name, None)
             return "Done."
+        if name == "character" and value in CHARACTERS:
+            do(name, value)
+            return f"You sound like {value} from now on."
         if name == "mode" and value in {"meeting", "focus", "spontaneous"}:
             do(value, None)
             return f"Switching to {value} mode."
@@ -473,6 +482,7 @@ class Alive:
                 self.brain.note(now, value)
             elif kind == "searching":
                 self.brain.note(now, "looks it up on the web")
+                self.cue("idea")
             elif kind == "said":
                 self.brain.note(now, f"says: {value}")
                 self.brain.chat_at = now
@@ -492,6 +502,8 @@ class Alive:
                 if value[1] == "off":
                     self.leaving = True
                     self.brain.sleep(now)
+            elif kind == "panel" and value[0] == "character":
+                self.cast(value[1], now)
             elif kind == "panel" and value[0] in {"voice", "mic"}:
                 self.toggle(*value, now)
             elif kind == "panel":
@@ -537,6 +549,8 @@ class Alive:
         self.settings[what] = setting
         if what == "voice" and self.mouth:
             self.mouth.silent = off
+            if self.sounds:
+                self.sounds.off = off
             if off:
                 self.mouth.hush()
         elif what == "mic" and self.ears:
@@ -546,6 +560,39 @@ class Alive:
             elif not self.gate:
                 self.ears.enabled.set()
         self.brain.note(now, f"{'voice' if what == 'voice' else 'microphone'} {'muted' if off else 'on'}")
+
+    def cast(self, character, now, greet=True):
+        """Who it sounds like from here on."""
+        if self.sounds is None or character not in CHARACTERS:
+            return
+        self.settings["character"] = character
+        self.mouth.hush()
+        self.sounds.character = character
+        self.brain.note(now, f"sounds like {character.title()}")
+        if greet and not self.gate and not self.brain.asleep and not (self.ears and self.ears.link):   # in a talk the answer is the greeting
+            self.cue("hello") if self.sounds.wordless else self.think("[they just gave you back your speaking voice. say hi in three words]")
+
+    def cue(self, name, gain=.16):
+        """A few notes, never into a call, over a talker or while muted."""
+        if self.sounds and not (self.gate or self.held or self.brain.talking or self.mouth.busy):
+            self.sounds.cue(name, gain)
+
+    def hum(self, degrees, seconds):
+        """The sound of the head turning. Small corrections stay silent, and so does everything while you talk."""
+        b = self.brain
+        quiet = b.idle or not (b.playing or b.glance is not None)
+        if self.gate or self.held or b.talking or self.mouth.busy or abs(degrees) < (12 if quiet else 6):
+            return
+        self.sounds.move(degrees, seconds, LATENCY, .035 if quiet else .07)
+
+    def gesture_cue(self, now):
+        """A gesture that answers you comes with its notes. What it does by itself only has the motor."""
+        b = self.brain
+        if b.playing != self.cued:
+            self.cued = b.playing
+            if b.playing in GESTURES and not b.idle and (b.playing != "hm" or now - self.hm_at > 30):
+                self.hm_at = now if b.playing == "hm" else self.hm_at
+                self.cue(GESTURES[b.playing], .08 if b.playing == "hm" else .16)
 
     def change(self, mode, now):
         if mode in MODES:
@@ -611,6 +658,7 @@ class Alive:
         self.recorder.add("frame", now, self.frame)
         self.moved_base(now, moving)
         target = self.steady(now, moving, self.brain.tick(now, self.on_target, arrived))
+        self.gesture_cue(now)
         self.on_target = False
         if self.lens_sure:
             self.set_lens(self.brain.zoom, now)
@@ -633,6 +681,7 @@ class Alive:
                 mic=round(self.ears.level) if self.ears else None))
 
     on_target = False
+    cued, hm_at = None, -99.
     mic_off = False
     slump = np.zeros(2)            # how far from home the head was left last time
     sure_at, retreated = 0., False
@@ -705,11 +754,15 @@ class Alive:
             for what in ("mic", "voice"):
                 if self.settings.get(what) == "off":
                     self.toggle(what, "off", time.monotonic())
+            self.cast(self.settings.get("character", "focus"), time.monotonic(), greet=False)
             for thread in (self.ears, self.mouth):
                 if thread:
                     thread.start()
             if not self.options["reel"]:
                 self.brain.play("nod", time.monotonic())
+                self.cued = "nod"
+                if self.sounds and not self.held:
+                    self.sounds.welcome()
             last = time.monotonic()
             while not self.stopping.is_set() and (end is None or time.monotonic() < end):
                 self.tick()
@@ -776,6 +829,7 @@ class Alive:
             recording=dict(on=self.recorder.on, seconds=min(round(self.recorder.elapsed(now)), LIMIT),
                            limit=LIMIT, saving=self.recorder.saving, last=self.recorder.last),
             wakes=bool(self.wake_word and self.wake_word.model and not self.mic_off), muted=bool(self.mouth and self.mouth.silent), mic_off=self.mic_off,
+            character=self.sounds.character if self.sounds else None,
             speaking=bool(self.mouth and self.mouth.busy),
             log=[(round(t - now, 1), text) for t, text in list(b.log)[-12:]])
 

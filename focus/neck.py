@@ -20,6 +20,7 @@ class Neck:
         self.confirmed = 0
         self.goal = None
         self.quick = False             # beats overlap instead of settling
+        self.on_move = lambda degrees, seconds: None    # for the sound of it
         self.early = False             # handed over while still coasting to self.end
 
     def moving(self, now):
@@ -68,5 +69,6 @@ class Neck:
         self.end = self.start.copy()
         self.end[axis] += degrees
         self.goal = np.array(goal, float)
+        self.on_move(degrees, travel_time(degrees))
         self.began, self.busy_until = now, now + LATENCY + travel_time(degrees) + .1
         return False

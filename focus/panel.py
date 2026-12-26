@@ -11,7 +11,7 @@ from .brain import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power"}
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power", "character"}
 
 
 def serve(stage, port=8765):

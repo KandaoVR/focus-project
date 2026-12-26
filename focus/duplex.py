@@ -12,6 +12,8 @@ import time
 
 import numpy as np
 
+from .sounds import CHARACTERS
+
 LIVE = "wss://api.openai.com/v1/live/sessions"
 MODEL, BACKEND = "gpt-live-1.2", "gpt-6-luna"
 RATE = 24000
@@ -42,7 +44,8 @@ Backend tools:
 - See: answer any question about what is visible: what they hold, wear or do, colours, what is on the wall.
 - Web: search for anything current or factual: games, news, products, weather, prices.
 - Mode: switch between meeting, focus and spontaneous mode.
-Delegate to the backend when they want you to move, look, find, show, check something out, or change mode,
+- Sound: change who you sound like: Marin, Focus or Duck.
+Delegate to the backend when they want you to move, look, find, show, check something out, or change mode or voice,
 and whenever the answer depends on what something or somebody looks like, or on the world outside, such as what is popular now.
 A guess about something current deserves a search first.
 Do not delegate when it is only conversation.
@@ -76,6 +79,8 @@ def tools(gestures):
         tool("sleep", "Go to sleep."),
         tool("mode", "meeting: off duty. focus: calm and quiet, speaks only when called by name. spontaneous: playful, talks freely.",
              name=dict(type="string", enum=["meeting", "focus", "spontaneous"])),
+        tool("character", "Who you sound like. marin: a voice with words, also when they ask for your normal voice or to use words. "
+             "focus: chimes and motor sounds. duck: quacks.", name=dict(type="string", enum=list(CHARACTERS))),
     ]
 
 
@@ -242,8 +247,7 @@ class Duplex:
                         stream = sd.RawOutputStream(RATE, channels=1, dtype="int16", latency="low")
                         stream.start()
                     self.mouth.playing_until = now + len(data)/2/RATE + .45   # and the echo of the room
-                    self.mouth.tap("voice", now, data)
-                    stream.write(data)
+                    stream.write(self.mouth.voiced(data))
                 elif self.said.strip() and now - max(last, self.said_at) > 1.3:
                     text, self.said = self.said.strip(), ""
                     self.events.put(("said", text, now, 0))

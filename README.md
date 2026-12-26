@@ -33,6 +33,8 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 
 **Show what felt wrong.** Press Record feedback on the panel, try it, then Send or Cancel. Send writes `recording.mp4`, `timeline.md`, `moments.jpg` and `states.jsonl` to a folder in `.local/feedback`. It includes the raw microphone, not only speech meant for Focus. Cancel deletes everything. Nothing is recorded during a call.
 
+**Who it sounds like:** pick on the page, or ask ("be a duck", "use your words"). *Marin* talks. *Focus* chimes and hums like in the film, *Duck* quacks. Both follow the rhythm and melody of the sentence, and the words are on the page. They cost the same as Marin, because the sentence is still made by the voice service.
+
 **Make the reel:** [docs/filming.md](docs/filming.md). **Tests:** `uv run python -m tests`, no camera needed.
 
 # Rehearsal tools
