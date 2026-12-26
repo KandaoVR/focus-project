@@ -25,10 +25,13 @@ class Neck:
         self.busy_until = self.began = 0.
         self.start = self.end = np.zeros(2)
         self.confirmed, self.last = 0, None
+        self.order = None              # axis, where it was, degrees
         self.goal = None
         self.quick = False             # beats run into each other instead of settling
         self.slow = False              # sneak instead of turn
         self.on_move = lambda degrees, seconds: None    # for the sound of it
+        self.misses = [0, 0]           # orders in a row that this axis ignored, as the room saw it
+        self.on_stuck = lambda axis: None
         self.early = False             # handed over while still coasting to self.end
 
     def moving(self, now):
@@ -47,6 +50,21 @@ class Neck:
         elif (self.busy_until - .12 < now < self.began + 2.5 and self.moving(now)
               and last is not None and np.linalg.norm(pose - last) > .4):
             self.busy_until = now + .15     # tilting takes as long as it takes. A second order now would add up
+
+    def judge(self):
+        """Compare the last order with what the room says happened. A motor that ignores two in a row gets no more."""
+        if self.order is None:
+            return
+        axis, was, degrees = self.order
+        self.order = None
+        if self.early or was is None or not self.room.tracked or abs(degrees) < 4:
+            return
+        if abs(self.room.pose[axis] - was) > .25 * abs(degrees):
+            self.misses[axis] = 0
+        else:
+            self.misses[axis] += 1
+            if self.misses[axis] == 2:
+                self.on_stuck(axis)
 
     def lost_order(self, now):
         """Studio drops a command now and then. In a chain nobody would notice, and every later pose would be off."""
@@ -73,9 +91,10 @@ class Neck:
         if self.moving(now):
             return False
         goal, target = target, np.clip(target, -self.reach, self.reach)
+        self.judge()
         # By the time the next command bites, a coasting head has reached its end.
         here = self.end if self.early and not self.lost_order(now) else self.room.pose
-        error = target - here
+        error = (target - here) * [m < 2 for m in self.misses]
         axis = int(abs(error[1]) > abs(error[0]))
         if abs(error[axis]) <= dead:
             return True
@@ -86,6 +105,7 @@ class Neck:
         way = (("left", "right"), ("up", "down"))[axis][degrees > 0]
         self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
                          type="relative", speed=60 if self.slow else 100, timeout=4000)
+        self.order = axis, self.room.pose[axis] if self.room.tracked else None, degrees
         self.start, self.early = here.copy(), axis == 0 and (self.quick or sneak)
         self.last = None
         self.end = self.start.copy()

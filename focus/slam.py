@@ -127,14 +127,21 @@ class Map:
         self.frames.append(Keyframe(np.array(pose, float), rays(points, pose, self.focal), descriptors))
         return True
 
+    def adopt(self, frame, boxes=()):
+        """Nothing here is familiar, but we know where we turned to. Call it that."""
+        self.tracked = self.add(*self.last, self.pose)
+        if self.tracked:
+            self.on_keyframe(frame, self.pose.copy(), boxes)
+        return self.tracked
+
     def update(self, frame, boxes=(), guess=None, still=True):
         """guess is the commanded pose, used when the room cannot be recognised."""
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         points, descriptors = self.extract(gray, boxes)
-        self.points = len(points)
+        self.points, self.last = len(points), (points, descriptors)
         guess = self.pose if guess is None else np.asarray(guess, float)
         if not self.frames:
-            self.tracked = self.add(points, descriptors, guess)
+            self.tracked = still and self.add(points, descriptors, guess)     # a blurred first view matches nothing later
             if self.tracked:
                 self.on_keyframe(frame, guess.copy(), boxes)
             self.pose = guess.copy()

@@ -35,7 +35,7 @@ from .wake import WAKE, Wake
 MODES = {"meeting", "resume", "focus", "spontaneous"}
 HEAD = LOCAL / "head.json"      # how far down it was left, for the next launch
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
-LOST = "Could not learn the room. Add light or texture in view and retry."
+LOST = "Could not see anything. Is the head stuck or facing the desk? Replug it, or add light, and retry."
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
 
@@ -51,6 +51,8 @@ class Alive:
         self.boot = f"{time.time():.0f}"
         self.people = People()
         self.neck = Neck(studio, self.room, (reach, 22))
+        self.neck.on_stuck = lambda axis: print(
+            f"  the {('sideways', 'up and down')[axis]} motor does not answer, going on without it. Replug Focus to get it back", flush=True)
         self.events = queue.Queue()
         self.mouth = Mouth(self.events, [g for g in MOVES if g != "classic"], speak) if speak or (ears and brain) else None
         self.sounds = Sounds() if speak and not reel else None
@@ -179,6 +181,8 @@ class Alive:
             if self.things and still and self.room.tracked:
                 self.things.offer(self.frame, self.room.pose, focal, now, [f[:4] for f in faces], self.sharp)
         self.live = self.frame, self.room.pose.copy(), self.room.matched[:120], focal
+        if not still and not self.room.tracked:
+            return faces, []            # turning, and no idea how far: a bearing now would send it chasing ghosts
         arrived = self.people.update(self.frame, faces, self.room.pose, focal, now)
         return faces, arrived
 
@@ -214,7 +218,11 @@ class Alive:
                     self.slump, self.neck.end = self.slump + self.neck.end, np.zeros(2)
                     self.room.reset()
                     continue
-                if last or "learn the room" not in str(error):
+                if str(error) != LOST:
+                    raise
+                if self.room.points >= 25 or self.people.visible(time.monotonic()):
+                    return self.begin_small()
+                if last:
                     raise
                 last = True
                 print("  once more, the camera centres itself first", flush=True)
@@ -224,6 +232,20 @@ class Alive:
                 self.neck.end = np.zeros(2)
                 time.sleep(2)
                 self.settle(12, 40)
+
+    def begin_small(self):
+        """People fill the view. They are the point, so start with them and learn the room when it shows."""
+        for axis in (1, 0):
+            if abs(self.neck.end[axis]) > 2:
+                self.move(-float(self.neck.end[axis]), axis)
+        self.settle(3)
+        self.room.reset()
+        self.panorama.__init__()
+        self.people.tracks.clear()
+        self.neck.end = np.zeros(2)
+        print("Ready · too busy here to map the room, learning it on the way", flush=True)
+        self.brain.next_whim = time.monotonic() + 10
+        self.ready = True
 
     def sit_out(self):
         """No first look around in the middle of a call."""
@@ -711,7 +733,7 @@ class Alive:
 
     def steady(self, now, moving, target):
         """Lost means no acting. Go home once, the best known view, then hold still."""
-        if self.room.tracked or self.brain.asleep:
+        if self.room.tracked or self.brain.asleep or self.people.visible(now):     # whoever it looks at is bearing enough
             self.sure_at, self.retreated = now, False
             return target
         if self.lens > 0:                      # a close-up is not being lost
@@ -738,6 +760,11 @@ class Alive:
             self.lost_since = None if self.room.tracked else self.lost_since
             return
         self.lost_since = self.lost_since or now
+        if self.people.visible(now):    # they are in front of the room, it did not go away
+            if now - self.lost_since > 1:
+                self.lost_since = None
+                self.room.adopt(self.frame, [p.box for p in self.people.visible(now)])
+            return
         if now - self.lost_since > 6:
             self.lost_since = None
             self.brain.note(now, "nothing looks familiar, starting a new map")

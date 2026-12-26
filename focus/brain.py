@@ -195,7 +195,7 @@ class Brain:
         return person.at + [np.clip(drift * (ahead + min(now - person.seen, .8)), -30, 30), 0]
 
     def follow(self, person, now):
-        target = self.lead(person, now)
+        target = self.lead(person, now) if self.room.tracked else person.at     # no guessing on top of a guess
         error = np.abs(target - self.room.pose)
         return target if error[0] > 7 or error[1] > 6 else None
 

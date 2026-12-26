@@ -451,6 +451,27 @@ class ScanTake(_Simulated):
         self.assertLess(len(self.moves()), 3)
         self.assertEqual(app.settings, {"mic": "off"})
 
+    def test_starts_even_when_people_hide_the_room(self):
+        app = self.asleep_studio()
+        rng = np.random.default_rng(5)
+        def busy(*a, **k):                      # plenty to see, never the same twice
+            self.studio.frame_time()
+            view = cv2.resize(rng.integers(0, 256, (45, 80, 3), np.uint8), (640, 360), interpolation=cv2.INTER_NEAREST)
+            return dict(content=[dict(type="image", data=base64.b64encode(cv2.imencode(".jpg", view)[1].tobytes()).decode())])
+        self.studio.raw = busy
+        app.wake()
+        self.assertTrue(app.ready)
+        self.assertNotIn("reset_gimbal", [n for _, n, _ in self.studio.log])
+        np.testing.assert_allclose(self.studio.pose(self.now + 3), [0, 0], atol=4)
+        self.step(app, 5)
+
+    def test_says_so_when_it_sees_nothing(self):
+        app = self.asleep_studio()
+        self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]
+        with self.assertRaisesRegex(RuntimeError, "Could not see"):
+            app.wake()
+        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 1)
+
     def test_no_scan_during_a_call(self):
         app = self.asleep_studio(virtual_camera_enabled=True)
         status = app.status
@@ -569,6 +590,18 @@ class NeckTests(unittest.TestCase):
             t += .05
         self.assertGreater(len(self.orders), 4)
         self.assertLess(max(o["angle"] for o in self.orders), 2)
+
+    def test_gives_up_on_a_dead_motor(self):
+        n, dead, t = self.neck, [], 0.
+        n.on_stuck = dead.append
+        done = False
+        while not done and t < 10:                              # tilt ordered, nothing moves
+            t += .1
+            n.arrived(t)
+            done = n.aim(np.array([0., -9]), t)
+        self.assertEqual((done, dead, len(self.orders)), (True, [1], 2))
+        self.assertFalse(n.aim(np.array([20., -9]), t))         # sideways still works
+        self.assertEqual(self.orders[-1]["direction"], "right")
 
     def test_waits_for_a_coasting_tilt(self):
         n = self.neck
