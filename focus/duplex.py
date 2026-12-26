@@ -1,7 +1,7 @@
 """Always-on conversation. The model hears the room while a session is open and decides when to talk.
 
 Ears opens this when the local gate hears something and closes it after a quiet minute,
-because it is billed by the minute. No pictures and no people's names are sent.
+because it is billed by the minute. No people's names are sent. Pictures only go out from eyes.py, when somebody asks.
 """
 import base64
 import json

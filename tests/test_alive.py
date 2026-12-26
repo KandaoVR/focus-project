@@ -11,7 +11,7 @@ import numpy as np
 
 from focus.alive import Alive
 from focus.brain import MOVES, Brain
-from focus.neck import GAIN, Neck
+from focus.neck import GAIN, Neck, travel_time
 from focus.calls import is_call
 from focus.people import People, Person
 from focus.slam import Map, bearing
@@ -283,6 +283,18 @@ class SleepTests(unittest.TestCase):
             line.finalize(0, 1)
         with self.assertRaises(ConnectionError):
             line.send(bytes(320))
+
+    def test_a_picture_goes_out_small_and_the_mac_answers_when_it_cannot(self):
+        from focus import eyes
+        frame = np.random.default_rng(0).integers(0, 255, (720, 1280, 3), np.uint8)
+        self.assertEqual(cv2.imdecode(np.frombuffer(eyes.shrink(frame), np.uint8), 1).shape, (432, 768, 3))
+        e = eyes.Eyes()
+        e.ask = lambda frame, question: "from the Mac"
+        with patch.dict("os.environ", OPENAI_API_KEY_9061="x"), patch("builtins.print"):
+            with patch("focus.eyes.ask_openai", side_effect=OSError):
+                self.assertEqual(e.asked(frame, "?"), "from the Mac")
+            with patch("focus.eyes.ask_openai", return_value="Three people."):
+                self.assertEqual(e.asked(frame, "?"), "Three people.")
 
     def test_the_page_outlives_the_performance(self):
         from focus.alive import Stage
@@ -649,6 +661,26 @@ class NeckTests(unittest.TestCase):
         self.assertFalse(n.lost_order(n.began + .4))            # too early to tell
         self.assertTrue(n.aim(np.array([16., 0]), n.began + .8))    # never left, so that order was lost and it is there already
         self.assertEqual(len(self.orders), 2)
+
+    def test_a_diagonal_has_no_pause_in_the_middle(self):
+        n = self.neck
+        self.assertFalse(n.aim(np.array([20., -12]), 0.))
+        self.assertLess(n.busy_until, travel_time(20, 0) + .25)     # not cut short, no pause either
+        self.room.pose = np.array([18., 0])                         # nearly there
+        self.assertFalse(n.aim(np.array([20., -12]), n.busy_until))
+        self.assertEqual([o["direction"] for o in self.orders], ["right", "up"])
+        self.assertFalse(n.early)                                   # the last one is checked against the room
+
+    def test_one_refused_order_does_not_end_the_show(self):
+        n, call = self.neck, self.neck.studio.call
+        def no(name, **a):
+            raise RuntimeError("Studio rejected move_gimbal")
+        n.studio.call = no
+        self.assertFalse(n.aim(np.array([20., 0]), 0.))
+        n.studio.call = call
+        self.assertFalse(n.aim(np.array([20., 0]), .3))
+        self.assertFalse(n.aim(np.array([20., 0]), .6))
+        self.assertEqual(len(self.orders), 1)
 
     def test_creeps_sideways_in_small_steps(self):
         self.neck.slow = True

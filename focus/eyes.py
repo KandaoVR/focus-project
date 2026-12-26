@@ -1,15 +1,44 @@
-"""A closer look, on this Mac. A small vision model answers in words, so no picture leaves.
+"""A closer look. When somebody asks about what it sees, one small picture goes to OpenAI for the answer.
+What it looks at by itself is described by a small vision model on this Mac, and so is everything without a key.
 
 Optional: needs the "eyes" extra and Apple silicon. It is small and can be wrong.
 """
 from concurrent.futures import ThreadPoolExecutor
+import base64
+import json
 import os
+import urllib.request
 
 import cv2
 import numpy as np
 
 REPO, REVISION = "mlx-community/LFM2.5-VL-450M-8bit", "2f52612f8e65a1f45a152c5ad085f7d7ed852b27"
 HOLDING = "What is the person holding or showing? Answer in a few words."
+
+
+ASKED, WIDTH = "gpt-6-luna", 768       # who answers a question, and how wide a picture it gets, about 50 KB
+
+
+def shrink(frame):
+    """Small enough for a slow line and a small bill."""
+    if frame.shape[1] > WIDTH:
+        frame = cv2.resize(frame, (WIDTH, round(frame.shape[0] * WIDTH / frame.shape[1])), interpolation=cv2.INTER_AREA)
+    return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+
+
+def ask_openai(frame, question, timeout=9):
+    picture = "data:image/jpeg;base64," + base64.b64encode(shrink(frame)).decode()
+    body = dict(model=ASKED, store=False, max_output_tokens=300, reasoning=dict(effort="low"),
+                instructions="You are the eyes of a small webcam robot. Say only what is really in the picture, in one short sentence. "
+                             "Count carefully, half hidden people too. If the question assumes something that is not there, say so. "
+                             "Never guess who somebody is.",
+                input=[dict(role="user", content=[dict(type="input_text", text=question),
+                                                  dict(type="input_image", image_url=picture)])])
+    request = urllib.request.Request("https://api.openai.com/v1/responses", json.dumps(body).encode(), headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        data = json.load(response)
+    return " ".join(c["text"] for item in data["output"] for c in item.get("content") or [] if c["type"] == "output_text").strip()
 
 
 class Eyes:
@@ -48,8 +77,18 @@ class Eyes:
         result = generate(model, processor, prompt, image=[image], max_tokens=45, temperature=0, verbose=False)
         return " ".join(getattr(result, "text", result).split())
 
+    def asked(self, frame, question):
+        """Somebody wants to know. The good eyes first, the ones on this Mac if the line is down."""
+        if frame is not None and os.getenv("OPENAI_API_KEY_9061"):
+            try:
+                if answer := ask_openai(frame, question):
+                    return answer
+            except Exception as error:
+                print(f"  picture question failed ({type(error).__name__}), asking the small model", flush=True)
+        return self.ask(frame, question)
+
     def ask(self, frame, question, timeout=6):
-        """Words, or an empty string."""
+        """Words, or an empty string. Stays on this Mac."""
         if self.model is None or frame is None:
             return ""
         try:

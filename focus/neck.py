@@ -34,6 +34,7 @@ class Neck:
         self.misses = [0, 0]           # orders in a row that this axis ignored, as the room saw it
         self.on_stuck = lambda axis: None
         self.retry_at = 0.
+        self.refused = 0
         self.early = False             # handed over while still coasting to self.end
 
     def within(self, target):
@@ -112,10 +113,22 @@ class Neck:
         most = CREEP * STEP if sneak else 45
         degrees = float(np.clip(error[axis], -most, most))
         way = (("left", "right"), ("up", "down"))[axis][degrees > 0]
-        self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
-                         type="relative", speed=60 if self.slow else 100, timeout=4000)
+        try:
+            self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
+                             type="relative", speed=60 if self.slow else 100, timeout=4000)
+            self.refused = 0
+        except RuntimeError:            # Studio says no now and then. One no must not end the show
+            self.refused += 1
+            if self.refused > 10:
+                raise
+            self.start = self.end = here.copy()
+            self.began, self.busy_until, self.early = now, now + .5, False
+            return False
         self.order = axis, self.room.pose[axis] if self.room.tracked else None, degrees
-        self.start, self.early = here.copy(), axis == 0 and (self.quick or sneak)
+        # Studio moves one axis at a time and a new order replaces the last, measured six ways. So a diagonal is
+        # two moves, and the second is sent early enough to bite just as the first one ends.
+        diagonal = abs(error[1-axis]) > max(dead, 4) and abs(error[axis]) <= most and not self.slow
+        self.start, self.early = here.copy(), diagonal or axis == 0 and (self.quick or sneak)
         self.last = None
         self.end = self.start.copy()
         self.end[axis] += degrees
@@ -123,6 +136,7 @@ class Neck:
         seconds = travel_time(degrees, axis, self.slow)
         self.on_move(degrees, seconds)
         # The next command also needs LATENCY to bite. Sent now, it takes over just as this one ends.
-        wait = STEP if sneak else seconds if self.early else LATENCY + seconds + .1
+        # A tilt cuts a turn off sooner than another turn does: 18 degrees needed .7 s to be complete.
+        wait = STEP if sneak else seconds + .28 if diagonal and axis == 0 else seconds if self.early else LATENCY + seconds + .1
         self.began, self.busy_until = now, now + wait - (.06 if self.early else 0)     # .06, the loop needs a turn to notice
         return False

@@ -464,7 +464,7 @@ class Alive:
                 if word != "up":
                     return f"Turning {word}."
                 time.sleep(2.2)         # it is there by then
-                saw = self.eyes.ask(self.sharp, "What is in this picture, looking up? Answer in a few words.") if self.eyes else ""
+                saw = self.eyes.asked(self.sharp, "What is in this picture, looking up? Answer in a few words.") if self.eyes else ""
                 return f"You looked up as far as you can. Up there: {saw or 'you cannot tell what it is'}"
             if word in {"around", "room"}:
                 do("look_around", None)
@@ -474,7 +474,7 @@ class Alive:
                 return "Looking at them."
             if word in {"this", "that", "it"}:
                 do("closer", None)
-                saw = self.close_up(HOLDING)
+                saw = self.close_up(HOLDING, asked=True)
                 return f"Zoomed in. They are holding or showing you: {saw}" if saw else "Zoomed in, but you cannot tell what it is. Ask them."
             if any(k in word or word in k for k in self.room.places):
                 do("look_place", word)
@@ -482,7 +482,7 @@ class Alive:
             return self.reach_for(word)
         if name == "see":
             question = str(args.get("question", ""))[:200]
-            saw = self.eyes.ask(self.sharp, question + " Answer in one short sentence.") if self.eyes else ""
+            saw = self.eyes.asked(self.sharp, question) if self.eyes else ""
             return f"You see: {saw}" if saw else "You could not make it out. Say so."
         if name == "gesture" and value in MOVES:
             do(value, None)
@@ -508,12 +508,12 @@ class Alive:
             return f"Switching to {value} mode."
         return "You cannot do that."
 
-    def close_up(self, question, timeout=5):
+    def close_up(self, question, timeout=5, asked=False):
         """Wait until the zoom has landed, then look properly. Runs on a side thread."""
-        asked = time.monotonic()
-        while time.monotonic() - asked < timeout:
-            if self.lens > 0 and self.lens_sure and self.lens_at > asked and time.monotonic() - self.lens_at > LENS + .25:
-                return self.eyes.ask(self.sharp, question) if self.eyes else ""
+        began = time.monotonic()
+        while time.monotonic() - began < timeout:
+            if self.lens > 0 and self.lens_sure and self.lens_at > began and time.monotonic() - self.lens_at > LENS + .25:
+                return (self.eyes.asked if asked else self.eyes.ask)(self.sharp, question) if self.eyes else ""
             time.sleep(.05)
         return ""
 
@@ -544,7 +544,7 @@ class Alive:
         if thing is None:
             return self.missing(target)
         self.events.put(("inspect", thing, time.monotonic(), 0))
-        saw = self.close_up(f"Describe the {target} in the middle of this picture in a few words: kind and colour.")
+        saw = self.close_up(f"Describe the {target} in the middle of this picture in a few words: kind and colour.", asked=True)
         return f"You found the {thing.name} and zoomed in on it." + (f" Up close: {saw}" if saw else "")
 
     # Events from ears, mouth and the panel
