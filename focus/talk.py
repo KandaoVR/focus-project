@@ -120,7 +120,7 @@ class Ears(threading.Thread):
                     if not self.enabled.is_set():
                         return          # muted while a connection was still opening
                     try:
-                        self.audio.put_nowait((time.monotonic(), bytes(data)))
+                        self.audio.put_nowait((time.monotonic(), bytes(data), self.muted()))
                     except queue.Full:
                         pass
                 while not self.audio.empty():
@@ -131,7 +131,7 @@ class Ears(threading.Thread):
                 backoff = 1
             except Exception as error:  # a network drop must not take the body down
                 self.state = f"retrying ({type(error).__name__})"
-                self.events.put(("error", f"ears: {type(error).__name__}", time.monotonic(), 0))
+                self.events.put(("error", f"ears: {type(error).__name__} {error}"[:90], time.monotonic(), 0))
                 if time.monotonic() - began > 20:
                     backoff = 1             # it worked for a while, so this is a new problem. Back at once
                 self.quit.wait(backoff)
@@ -145,7 +145,9 @@ class Ears(threading.Thread):
         try:
             while self.enabled.is_set() and not self.quit.is_set():
                 try:
-                    at, block = self.audio.get(timeout=.2)
+                    # Whether it was talking when this was recorded. Asked now, its own last words would pass for yours:
+                    # the queue can be seconds behind.
+                    at, block, *own = self.audio.get(timeout=.2)
                 except queue.Empty:         # a silent microphone must not keep a paid line open
                     if socket and (self.asleep.is_set() or self.link and time.monotonic() - self.link.active > 60):
                         socket.close()
@@ -156,7 +158,7 @@ class Ears(threading.Thread):
                 if socket and getattr(socket, "duplex", False) != wanted:
                     socket.close()
                     socket = self.link = None
-                if self.muted():
+                if own[0] if own else self.muted():
                     gate.reset()
                     if self.link:
                         self.link.send(block, muted=True)   # keep its clock running

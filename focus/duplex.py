@@ -136,6 +136,7 @@ class Duplex:
         self.asked = -99.                  # last time something called for an answer
         self.span = self.active, self.active
         self.lock = threading.Lock()
+        self.called = self.complete = False    # it made tool calls, and its turn is over
         self.pictures = 0                  # sent for the question at hand
         self.waiting = 0                   # tool calls still running
         self.next_send = 0.
@@ -169,7 +170,9 @@ class Duplex:
             self.ws.send(json.dumps(event))
 
     def send(self, block, muted=False):
-        if self.unheard >= 3 and time.monotonic() - self.deaf_since > 15:
+        # Coughs and toys open the gate too, so be slow to call it deaf, and never hang up in the middle of an answer.
+        now = time.monotonic()
+        if self.unheard >= 6 and now - self.deaf_since > 40 and not self.waiting and now - self.said_at > 10:
             self.failed = self.failed or "it stopped listening"
         if self.failed:
             raise ConnectionError(self.failed)
@@ -245,11 +248,18 @@ class Duplex:
             with self.lock:
                 self.waiting -= 1
                 self.asked = time.monotonic()
-                last = not self.waiting
-            if last:
-                self.put(type="response.create")
+            self.go_on()
         except Exception as error:
             self.failed = self.failed or type(error).__name__
+
+    def go_on(self):
+        """Ask for the next step once every call of the last one is answered. It may make several, and sooner is an error."""
+        with self.lock:
+            ready = self.called and self.complete and not self.waiting
+            if ready:
+                self.called = False
+        if ready:
+            self.put(type="response.create")
 
     def read(self):
         try:
@@ -276,7 +286,11 @@ class Duplex:
                     if inner["type"] == "response.output_item.done" and item.get("type") == "function_call":
                         with self.lock:
                             self.waiting += 1
+                            self.called, self.complete = True, False
                         threading.Thread(target=self.run, args=(item,), daemon=True).start()   # looking takes seconds
+                    if inner["type"] in {"response.completed", "response.incomplete", "response.failed"}:
+                        self.complete = True
+                        self.go_on()
                 elif kind == "error":
                     code = e["error"].get("code")
                     self.events.put(("error", f"live voice: {code}", time.monotonic(), 0))

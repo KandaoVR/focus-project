@@ -278,9 +278,9 @@ class SleepTests(unittest.TestCase):
         line = Duplex.__new__(Duplex)
         line.failed, line.notes, line.next_send, line.put = None, queue.Queue(), 0., lambda **e: None
         line.waiting = line.pictures = 0
-        line.unheard, line.deaf_since = 0, time.monotonic() - 20
+        line.unheard, line.deaf_since, line.said_at = 0, time.monotonic() - 50, 0.
         line.send(bytes(320))
-        for _ in range(3):
+        for _ in range(6):
             line.finalize(0, 1)
         with self.assertRaises(ConnectionError):
             line.send(bytes(320))
@@ -296,6 +296,22 @@ class SleepTests(unittest.TestCase):
                 self.assertEqual(e.asked(frame, "?"), "from the Mac")
             with patch("focus.eyes.ask_openai", return_value="Three people."):
                 self.assertEqual(e.asked(frame, "?"), "Three people.")
+
+    def test_its_own_voice_is_not_yours_however_late_it_is_processed(self):
+        from focus.talk import Ears
+        ears, sent = Ears(queue.Queue()), []       # not talking any more when the queue is worked off
+        link = type("L", (), dict(duplex=True, active=time.monotonic(), finalize=lambda s, a, b: None, keepalive=lambda s, t: None, close=lambda s: None,
+                                  send=lambda s, block, muted=False: sent.append((np.abs(np.frombuffer(block, np.int16)).max() > 1000, muted))))()
+        ears.converse = lambda partial: link
+        noise, t = np.random.default_rng(1), 0.
+        for own, loud in [(False, False)] * 8 + [(False, True)] * 8 + [(True, True)] * 10 + [(False, False)] * 8:
+            tone = np.sin(np.arange(1600) * 2 * np.pi * 180 / 16000) * (6000 if loud else 0)
+            ears.audio.put((t, (tone + noise.normal(0, 20, 1600)).astype(np.int16).tobytes(), own))
+            t += .1
+        threading.Timer(1, ears.quit.set).start()
+        ears.session()
+        self.assertEqual(sum(loud and muted for loud, muted in sent), 10)
+        self.assertLessEqual(sum(loud and not muted for loud, muted in sent), 8)
 
     def test_the_page_outlives_the_performance(self):
         from focus.alive import Stage
@@ -573,12 +589,22 @@ class ScanTake(_Simulated):
         line, sent = Duplex.__new__(Duplex), []
         line.act = lambda name, args: ("There.", np.zeros((720, 1280, 3), np.uint8))
         line.put = lambda **e: sent.append(e)
-        line.lock, line.waiting, line.pictures, line.failed = threading.Lock(), 0, 0, None
+        line.lock, line.waiting, line.pictures, line.failed, line.called, line.complete = threading.Lock(), 0, 0, None, False, False
         for _ in range(PICTURES + 1):
             line.waiting += 1
             line.run(dict(name="see", arguments="{}", call_id="1"))
         outs = [e["item"]["output"] for e in sent if "item" in e]
         self.assertEqual([isinstance(o, list) for o in outs], [True] * PICTURES + [False])
+        # Two calls in one turn: the next step waits for both answers and for the end of the turn.
+        asks = lambda: sum(e["type"] == "response.create" for e in sent)
+        line.waiting, line.called = 2, True
+        line.run(dict(name="see", arguments="{}", call_id="1"))
+        line.complete = True
+        line.go_on()
+        self.assertEqual(asks(), 0)
+        line.run(dict(name="see", arguments="{}", call_id="2"))
+        line.go_on()
+        self.assertEqual(asks(), 1)
 
     def test_waking_centres_the_head_first(self):
         app, _ = self.app()
