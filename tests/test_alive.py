@@ -582,6 +582,10 @@ class ScanTake(_Simulated):
         self.assertLess(np.abs(went[4]).max(), 2)
         self.assertGreater(went[5][0], 25)
         self.assertEqual(app.carry_out("look", dict(target="around"))[1].shape, (360, 1280, 3))
+        app.history.append((self.now, "user", "关灯 走"))
+        self.assertIn("Stay awake", app.carry_out("sleep", {}))
+        app.history.append((self.now, "user", "去睡觉吧"))
+        self.assertEqual(app.carry_out("sleep", {}), "Done.")
         self.assertIn("no single picture", app.carry_out("aim", dict(x=.1, y=.1))[0])
 
     def test_pictures_go_back_to_the_model_up_to_a_limit(self):

@@ -35,6 +35,7 @@ from .wake import WAKE, Wake
 MODES = {"meeting", "resume", "focus", "spontaneous"}
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
 LOST = "Could not see anything. Is the head stuck or facing the desk? Replug it, or add light, and retry."
+BEDTIME = re.compile(r"\b(sleep|good ?night|nap|bed)\b|睡|晚安|休息")
 DOWN = 34.      # chin on its chest
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
@@ -451,6 +452,7 @@ class Alive:
         """One tool call, remembered."""
         result = self.carry_out(name, args)
         what = " ".join([name, *map(str, args.values())])[:80]
+        print(f"  does: {what}", flush=True)
         self.did.append(f"{what} -> {result if isinstance(result, str) else result[0]}"[:300])
         self.events.put(("tool", self.did[-1], time.monotonic(), 0))
         return result
@@ -576,6 +578,8 @@ class Alive:
         value = str(next(iter(args.values()), ""))[:40].lower()
         def do(*order):
             self.events.put(("panel", order, time.monotonic(), 0))
+        if name in {"look", "aim", "turn", "see", "map"} and self.brain.asleep:
+            return "You are asleep with your head down and see nothing. Do not answer from memory, say you were asleep."
         if name in {"look", "aim", "turn"} and (self.brain.frozen or self.gate):
             return "You were told to stop, so you cannot move until they say go on. Say so."
         if name == "look":
@@ -626,6 +630,11 @@ class Alive:
                 time.sleep(.05)
             return "The camera did not zoom out yet. Say so." if self.zoomed(time.monotonic()) else self.picture("Zoomed out, confirmed by the camera.")
         if name == "sleep":
+            now = time.monotonic()      # an overheard word sent it to bed in the middle of a question
+            words = " ".join([t for at, role, t in list(self.history)[-6:] if role == "user" and now - at < 25]
+                             + [getattr(self.ears and self.ears.link, "heard", "") or ""]).lower()
+            if not BEDTIME.search(words):
+                return "They did not ask you to sleep. Stay awake and go on with what they asked."
             do(name, None)
             return "Done."
         if name == "character" and value in CHARACTERS:

@@ -113,7 +113,7 @@ def tools(gestures):
         tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
         tool("remember", "Remember where the head points now under this name.", name=dict(type="string")),
         tool("zoom_out", "Zoom back out."),
-        tool("sleep", "Go to sleep."),
+        tool("sleep", "Go to sleep. Only when they clearly tell you to sleep or say good night to you."),
         tool("mode", "meeting: off duty. focus: calm and quiet, speaks only when called by name. spontaneous: playful, talks freely.",
              name=dict(type="string", enum=["meeting", "focus", "spontaneous"])),
         tool("character", "Who you sound like. marin: a voice with words, also when they ask for your normal voice or to use words. "
