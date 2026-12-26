@@ -17,6 +17,7 @@ from .sounds import CHARACTERS
 LIVE = "wss://api.openai.com/v1/live/sessions"
 MODEL, BACKEND = "gpt-live-1.2", "gpt-6-luna"
 RATE = 24000
+OWED = 15.       # seconds after your words, a remark or a finished look in which it may start to talk
 
 VOICE = """You are Focus, a small motorised webcam living on a desk, talking with the person in front of you.
 Your body is a head that pans, tilts and zooms. You are curious, quick, vain about your lens and a little naughty,
@@ -95,6 +96,7 @@ class Duplex:
         self.failed, self.heard, self.said, self.told = None, "", "", facts
         self.active = time.monotonic()     # last speech from either side
         self.heard_at = self.said_at = 0.
+        self.asked = -99.                  # last time something called for an answer
         self.span = self.active, self.active
         self.lock = threading.Lock()
         self.waiting = 0                   # tool calls still running
@@ -144,7 +146,7 @@ class Duplex:
         self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
 
     def finalize(self, start, end):
-        self.active = time.monotonic()
+        self.active = self.asked = time.monotonic()    # the transcript trails, an answer may beat it
         self.span = start, end
 
     def flush(self, now):
@@ -157,6 +159,10 @@ class Duplex:
     def keepalive(self, now):
         pass
 
+    def owed(self, now):
+        """Speak only when spoken to. The model does not always keep to that, so this does."""
+        return bool(self.waiting) or now - self.asked < OWED or now - self.said_at < 2     # or it is mid-sentence
+
     def tell(self, facts):
         """Silent context, only when something changed."""
         if facts != self.told:
@@ -166,7 +172,7 @@ class Duplex:
     def remark(self, note):
         if self.failed:
             raise ConnectionError(self.failed)
-        self.active = time.monotonic()
+        self.active = self.asked = time.monotonic()
         self.notes.put(dict(type="session.commentary.append", delegation_id=None, content=note[:600]))
 
     def run(self, item):
@@ -179,6 +185,7 @@ class Duplex:
                 type="function_call_output", call_id=item["call_id"], output=result))
             with self.lock:
                 self.waiting -= 1
+                self.asked = time.monotonic()
                 last = not self.waiting
             if last:
                 self.put(type="response.create")
@@ -190,11 +197,13 @@ class Duplex:
             for message in self.ws:
                 e = json.loads(message)
                 kind = e["type"]
+                if kind.startswith("session.output_") and kind.endswith(".delta") and not self.owed(time.monotonic()):
+                    continue            # and it does not keep the paid line open either
                 if kind == "session.output_audio.delta":
                     self.sound.put(base64.b64decode(e["delta"]))
                 elif kind == "session.input_transcript.delta":
                     self.heard += e["delta"]
-                    self.heard_at = self.active = time.monotonic()
+                    self.heard_at = self.active = self.asked = time.monotonic()
                     self.partial(self.heard)
                 elif kind == "session.output_transcript.delta":
                     self.said += e["delta"]

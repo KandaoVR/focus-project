@@ -546,6 +546,18 @@ class SoundTests(unittest.TestCase):
 
 
 class LineTests(unittest.TestCase):
+    def test_speaks_only_when_spoken_to(self):
+        from focus.duplex import OWED, Duplex
+        line = Duplex.__new__(Duplex)
+        line.waiting, line.asked, line.said_at = 0, -99., 0.
+        self.assertFalse(line.owed(100))
+        line.asked = 100.
+        self.assertTrue(line.owed(100 + OWED - 1))
+        self.assertFalse(line.owed(100 + OWED + 1))
+        line.said_at = 100 + OWED                       # a long answer may finish
+        self.assertTrue(line.owed(100 + OWED + 1))
+        self.assertFalse(line.owed(100 + OWED + 3))
+
     def test_asleep_hangs_up_even_without_sound(self):
         from focus.talk import Ears
         ears, closed = Ears(queue.Queue()), []

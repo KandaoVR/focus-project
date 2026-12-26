@@ -644,7 +644,8 @@ class Alive:
         if self.brain.asleep and not self.brain.playing:
             time.sleep(.25)             # nothing to see, spare the Mac
         self.brain.talking = bool(self.ears and self.ears.state == "hearing")
-        if self.ears and self.ears.link and now - self.told_at > 3:
+        # Only while you talk. News of every turn of its head made it narrate them, unasked.
+        if self.ears and self.ears.link and self.brain.talking and now - self.told_at > 3:
             self.told_at = now
             try:
                 self.ears.link.tell(self.scene())

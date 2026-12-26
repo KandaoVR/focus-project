@@ -446,7 +446,7 @@ class Brain:
         person = self.person(now)
         for p in arrivals:
             if self.playing is None and now - p.born < .5 and not self.glance_active(now):
-                self.note(now, f"notices person {p.id}")
+                self.note(now, "notices somebody")
                 self.next_whim = max(self.next_whim, now + 6)
         self.attend(now)
         if self.playing:
