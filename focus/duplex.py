@@ -66,7 +66,7 @@ Plan with the map, move, then check with the picture. If they disagree the pictu
 turn goes to a pan and tilt: use it to go back to something on the map, or to search a part of the room you have not seen yet.
 aim takes a spot in the last picture, x 0 left to 1 right, y 0 top to 1 bottom. Use it for anything you can see but that has no number.
 Not in this picture does not mean not in the room: before you say something is not there, look "around" once.
-That picture is coarse. For a thing rather than a person, turn to pan -25 and then 25 instead and study each one.
+That picture is for people. For a thing without a number call map instead: find it there, read its pan and tilt, and turn there to check.
 If a move did not show what you expected, say to yourself why and try another way once. Never repeat the same call.
 Judge by the picture, not by the notes or by what you said before. Count people carefully, also cut off, turned away or half hidden ones.
 Never guess who somebody is, and never tell anything private about them.
@@ -101,6 +101,8 @@ def tools(gestures):
         tool("look", "Turn to something, and zoom in on objects. Returns the picture from there. Target: an object with its number such as 'picture #4', somebody such as 'person #3' or 'person left', a remembered place, 'me' for the person, 'this' for what "
              "they are holding up, or left, right, up (also for the sky or the ceiling), down, around.", target=dict(type="string")),
         dict(type="function", name="see", description="Get a fresh picture from your camera without moving.", strict=False, parameters=dict(type="object", properties={})),
+        dict(type="function", name="map", description="See your remembered map of the whole room as a picture with pan and tilt lines. To find things, not people.", strict=False,
+             parameters=dict(type="object", properties={})),
         dict(type="function", name="turn", description="Point the head at a pan and tilt of the room map. Returns the picture from there.", strict=False,
              parameters=dict(type="object", required=["pan", "tilt"], properties=dict(
                  pan=dict(type="number", description="degrees, right is plus"), tilt=dict(type="number", description="degrees, up is plus")))),

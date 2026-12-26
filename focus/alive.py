@@ -518,6 +518,26 @@ class Alive:
         self.shot = None
         return text, np.hstack(views)
 
+    def map_view(self):
+        """The whole remembered room as one picture with degree lines, to find things that have no label."""
+        box = self.bounds()
+        view = self.panorama.render(box)
+        wide = 1200
+        view = cv2.resize(view, (wide, round(wide * view.shape[0] / view.shape[1])), interpolation=cv2.INTER_AREA)
+        view = cv2.convertScaleAbs(view, alpha=2.2)     # the panel shows memory dimmed
+        h, ink = view.shape[0], (90, 255, 190)
+        for pan in range(int(np.ceil(box[0] / 20)) * 20, int(box[2]) + 1, 20):
+            x = int((pan - box[0]) / (box[2] - box[0]) * wide)
+            cv2.line(view, (x, 0), (x, h), ink, 1)
+            cv2.putText(view, f"pan {pan:+d}", (x + 3, 14), cv2.FONT_HERSHEY_SIMPLEX, .45, ink, 1, cv2.LINE_AA)
+        for pitch in range(int(np.ceil(box[1] / 20)) * 20, int(box[3]) + 1, 20):
+            y = int((pitch - box[1]) / (box[3] - box[1]) * h)
+            cv2.line(view, (0, y), (wide, y), ink, 1)
+            cv2.putText(view, f"tilt {-pitch:+d}", (3, y - 4), cv2.FONT_HERSHEY_SIMPLEX, .45, ink, 1, cv2.LINE_AA)
+        self.shot = None
+        return ("Your memory of the room, pieced together from earlier views, black where you never looked. Read pan and tilt off the lines and turn there, aim does not work on it. "
+                "It is old: people in it may have moved or be in it twice, so never count or describe people from it. " + self.chart(self.room.pose, self.room.focal)), view
+
     def turn_to(self, word):
         """'person #3', 'the person on the left', 'left and down', 'him'. None when it is about something else."""
         tokens = re.findall(r"[a-z]+|\d+", word)
@@ -581,6 +601,8 @@ class Alive:
                 return self.picture(f"{word} is not on the map, so the head did not move. That does not mean it is not here. If it is in this picture, aim at it. Else look around for it.")
             self.events.put(("inspect", thing, time.monotonic(), 0))
             return self.picture(f"Zoomed in on the {thing.name}." if self.zoom_lands() else "The zoom did not land.")
+        if name == "map":
+            return self.map_view()
         if name == "turn":
             wish = np.array([float(args.get("pan", 0)), -float(args.get("tilt", 0))])
             at = self.neck.within(wish)
