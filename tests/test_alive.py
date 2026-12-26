@@ -2,6 +2,7 @@ import base64
 import queue
 import random
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -272,6 +273,17 @@ class SleepTests(unittest.TestCase):
         self.assertEqual(len(asked), 2)
         self.assertEqual([events.get_nowait()[0] for _ in range(events.qsize())].count("wake"), 1)
 
+    def test_a_line_that_stopped_listening_is_given_up(self):
+        from focus.duplex import Duplex
+        line = Duplex.__new__(Duplex)
+        line.failed, line.notes, line.next_send, line.put = None, queue.Queue(), 0., lambda **e: None
+        line.unheard, line.deaf_since = 0, time.monotonic() - 20
+        line.send(bytes(320))
+        for _ in range(3):
+            line.finalize(0, 1)
+        with self.assertRaises(ConnectionError):
+            line.send(bytes(320))
+
     def test_the_page_outlives_the_performance(self):
         from focus.alive import Stage
         stage = Stage()
@@ -497,6 +509,21 @@ class ScanTake(_Simulated):
         with self.assertRaisesRegex(RuntimeError, "Could not see"):
             app.wake()
         self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 2)
+
+    def test_looks_up_at_the_sky_and_comes_back(self):
+        app, _ = self.app()
+        app.brain.obey("up", None, self.now)
+        top = min(r[2] for r in self.step(app, 5))
+        self.assertLess(top, -25)
+        self.step(app, 6)
+        self.assertGreater(self.studio.pose()[1], -24)
+
+    def test_the_voice_hears_about_everybody(self):
+        app, _ = self.app()
+        from focus.people import Person
+        for i, x in enumerate((-20., 0., 20.)):
+            app.people.tracks.append(Person(i, np.array([x, 0.]), self.now, np.zeros(4), self.now))
+        self.assertEqual(app.scene().count("a person"), 3)
 
     def test_waking_centres_the_head_first(self):
         app, _ = self.app()

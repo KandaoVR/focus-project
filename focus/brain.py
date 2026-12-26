@@ -263,9 +263,9 @@ class Brain:
             return self.wake_up(now)
         self.frozen = self.asleep = False
         pose = self.room.pose.copy()
-        turn = dict(left=(-25, 0), right=(25, 0), up=(0, -10), down=(0, 10)).get(name)
+        turn = dict(left=(-25, 0), right=(25, 0), up=(0, -30), down=(0, 15)).get(name)
         if turn:
-            self.look(pose + turn, now, 4)
+            self.look(pose + turn, now, 5)
         elif name == "look_me":
             self.glance = None
             seen = speaker or self.person(now, 20)

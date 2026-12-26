@@ -5,6 +5,7 @@ GAIN = .88     # ask for this much of a turn. The motor goes about 13% too far, 
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 
+TOP = 45.      # how far up it may look. Its own stop may come first
 CREEP = 10.    # degrees a second when it sneaks
 STEP = .16     # seconds between the small steps of a creep, short enough to blend
 
@@ -34,6 +35,10 @@ class Neck:
         self.on_stuck = lambda axis: None
         self.retry_at = 0.
         self.early = False             # handed over while still coasting to self.end
+
+    def within(self, target):
+        """The nearest pose it may take."""
+        return np.clip(target, [-self.reach[0], -TOP], self.reach)
 
     def moving(self, now):
         return now < self.busy_until
@@ -76,7 +81,7 @@ class Neck:
     def reads_as(self, target, now):
         """The main move toward this target is over, only a trim is left."""
         return bool(self.goal is not None and not self.moving(now) and np.array_equal(self.goal, target)
-                    and np.linalg.norm(np.clip(target, -self.reach, self.reach) - self.room.pose) < 7)
+                    and np.linalg.norm(self.within(target) - self.room.pose) < 7)
 
     def expected(self, now):
         """Dead reckoning for frames where the room is unrecognisable."""
@@ -92,7 +97,7 @@ class Neck:
         """One axis per command, larger error first. True once on target."""
         if self.moving(now):
             return False
-        goal, target = target, np.clip(target, -self.reach, self.reach)
+        goal, target = target, self.within(target)
         self.judge(now)
         if max(self.misses) >= 2 and now > self.retry_at:
             self.misses = [min(m, 1) for m in self.misses]

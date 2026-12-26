@@ -367,7 +367,7 @@ class Alive:
     def travel(self, target, timeout=6):
         """Blocking move used only for the scan. Still checks for calls and hands."""
         end = time.monotonic() + timeout
-        last = None
+        last = unknown = None
         while time.monotonic() < end:
             self.heed()
             if reason := self.status():
@@ -375,14 +375,22 @@ class Alive:
             now = time.monotonic()
             moving = self.neck.moving(now)
             self.see(now, self.neck.expected(now), False)
-            if moving or not self.room.tracked:
-                last = None
+            if moving:
+                last, unknown = None, None
+                continue
+            if not self.room.tracked:
+                last, unknown = None, unknown or now
+                # Clear picture, nothing familiar: people cover what the last view showed. The motor knows how far it went.
+                if now - unknown > 1.5 and self.room.points >= 80 and self.room.frames:
+                    self.room.adopt(self.frame)
                 continue
             # Two still frames must agree. One may have been in flight from before the move.
             settled = last is not None and np.linalg.norm(self.room.pose - last) < 1
             last = self.room.pose.copy()
             if settled:
                 self.see(now, last, True)
+                if self.room.tracked and min(np.linalg.norm(k.pose - self.room.pose) for k in self.room.frames) > 8:
+                    self.room.adopt(self.frame)     # recognised, but too weakly to be kept by itself. The next step needs it
                 if self.neck.aim(target, now, dead=2.5):
                     return
                 last = None
@@ -415,9 +423,10 @@ class Alive:
             return " and ".join(w for w in ("left" if pan < -8 else "right" if pan > 8 else "",
                                             "up" if tilt < -8 else "down" if tilt > 8 else "") if w) or "ahead"
         seen = ", ".join(f"{t.name} #{t.id} ({side(t.at)}{': ' + t.about if t.about else ''})" for t in (self.things.known if self.things else [])[:14])
-        person = next(iter(self.people.visible(time.monotonic())), None)
+        people = [f"a person {side(p.at)}, {'looking at you' if p.looking else 'busy with something else'}"
+                  for p in self.people.visible(time.monotonic())]
         return (f"[Facts. Things you can see in the room: {seen or 'nothing you can name yet'}. "
-                f"In front of you: {'nobody' if person is None else 'a person looking at you' if person.looking else 'a person busy with their screen'}.] ")
+                f"Faces you notice right now: {'; '.join(people) or 'none'}. You miss faces that are turned away or half hidden, so there may be more people.] ")
 
     def context(self):
         """For the part that decides what the body does: the room, the talk so far, and what it just did."""
@@ -449,9 +458,14 @@ class Alive:
             self.events.put(("panel", order, time.monotonic(), 0))
         if name == "look":
             word = value.strip()
+            word = {"sky": "up", "the sky": "up", "ceiling": "up", "the ceiling": "up"}.get(word, word)
             if word in {"left", "right", "up", "down"}:
                 do(word, None)
-                return f"Turning {word}."
+                if word != "up":
+                    return f"Turning {word}."
+                time.sleep(2.2)         # it is there by then
+                saw = self.eyes.ask(self.sharp, "What is in this picture, looking up? Answer in a few words.") if self.eyes else ""
+                return f"You looked up as far as you can. Up there: {saw or 'you cannot tell what it is'}"
             if word in {"around", "room"}:
                 do("look_around", None)
                 return "Looking around."
@@ -779,6 +793,9 @@ class Alive:
         if self.room.tracked or self.brain.asleep or self.people.visible(now):     # whoever it looks at is bearing enough
             self.sure_at, self.retreated = now, False
             return target
+        if target is not None and target[1] < -20:     # a blank ceiling is not being lost either
+            self.sure_at = now
+            return target
         if self.lens > 0:                      # a close-up is not being lost
             self.sure_at = now
             return target
@@ -817,8 +834,7 @@ class Alive:
             self.people.tracks.clear()
             if self.things:
                 self.things.all = []
-            self.neck.end = np.zeros(2)
-            self.brain.play("curious", now)
+            self.home(now)          # without a map nobody knows where the middle is, and it would lean on its stops
 
     def run(self, seconds=None):
         end = time.monotonic() + seconds if seconds else None

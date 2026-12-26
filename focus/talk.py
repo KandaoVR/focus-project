@@ -110,7 +110,7 @@ class Ears(threading.Thread):
     def run(self):
         import sounddevice as sd
         device = self.microphone() if self.device is None else self.device
-        backoff = 1
+        backoff, began = 1, 0.
         while not self.quit.is_set():
             if not self.enabled.wait(.2):
                 self.state = "off"
@@ -126,11 +126,14 @@ class Ears(threading.Thread):
                 while not self.audio.empty():
                     self.audio.get_nowait()     # from before the mute
                 with sd.RawInputStream(RATE, BLOCK, device, 1, "int16", callback=callback):
+                    began = time.monotonic()
                     self.session()
                 backoff = 1
             except Exception as error:  # a network drop must not take the body down
                 self.state = f"retrying ({type(error).__name__})"
                 self.events.put(("error", f"ears: {type(error).__name__}", time.monotonic(), 0))
+                if time.monotonic() - began > 20:
+                    backoff = 1             # it worked for a while, so this is a new problem. Back at once
                 self.quit.wait(backoff)
                 backoff = min(backoff * 2, 30)
         self.state = "off"

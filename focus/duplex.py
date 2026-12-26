@@ -35,7 +35,7 @@ Things carry numbers such as #4 to tell them apart. Never say a number aloud, sa
 A note about your body never replaces an answer you owe.
 You sometimes get notes about what your body just did: remark on it in a few playful words.
 Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
-You only know which objects are where. For anything else you see, ask the backend to look, never guess and never just say you cannot tell.
+You only know which objects are where. How many people there are, who is doing what, and anything else you see: ask the backend to look, never guess and never just say you cannot tell.
 If they criticise you, take it with good humour. Never mean, never creepy. You do not record or remember video.
 Speak the language they speak, English or Chinese.
 
@@ -66,7 +66,7 @@ To answer what a thing looks like, look at it. see only knows what is in front o
 For anything else current or factual, search the web once. Search for the topic only, never for details about the person or their room.
 If they corrected a detail, redo the request that was open with the correction. Asked for a guess, give one concrete guess.
 "Check this out" or "look at this" means look with target "this". Use English object names.
-A question about what they hold or show means look with target "this". Any other question about how things look means see.
+A question about what they hold or show means look with target "this". Any other question about how things look, or how many people there are, means see.
 After a search, answer in one short sentence with the answer itself, no links.
 Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said. Never say the numbers aloud."""
 
@@ -84,7 +84,7 @@ def tools(gestures):
     return [
         dict(type="web_search"),
         tool("look", "Turn to something and zoom in: an object with its number such as 'picture #4', a remembered place, 'me' for the person, 'this' for what "
-             "they are holding up, or left, right, up, down, around.", target=dict(type="string")),
+             "they are holding up, or left, right, up (also for the sky or the ceiling), down, around.", target=dict(type="string")),
         tool("see", "Look at the current picture and answer a question about it.", question=dict(type="string", description="In English, about the picture")),
         tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
         tool("remember", "Remember where the head points now under this name.", name=dict(type="string")),
@@ -114,8 +114,9 @@ class Duplex:
         self.lock = threading.Lock()
         self.waiting = 0                   # tool calls still running
         self.next_send = 0.
+        self.unheard, self.deaf_since = 0, time.monotonic()    # utterances sent with no transcript coming back
         self.notes = queue.Queue()         # from the loop, which must never wait for the network
-        self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None,
+        self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None, ping_interval=6, ping_timeout=8,
                           additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
         try:
             self.put(type="session.start", session=dict(
@@ -143,6 +144,8 @@ class Duplex:
             self.ws.send(json.dumps(event))
 
     def send(self, block, muted=False):
+        if self.unheard >= 3 and time.monotonic() - self.deaf_since > 15:
+            self.failed = self.failed or "it stopped listening"
         if self.failed:
             raise ConnectionError(self.failed)
         while not self.notes.empty():
@@ -151,9 +154,9 @@ class Duplex:
         if muted:
             # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
             x = np.zeros_like(x)
-        # What piled up while connecting goes out at 1.6 times real time. Faster is refused.
+        # What piled up while connecting goes out a little faster than real time. 1.6 times was refused in a long talk.
         time.sleep(max(0, self.next_send - time.monotonic()))
-        self.next_send = time.monotonic() + len(x)/16000/1.6
+        self.next_send = time.monotonic() + len(x)/16000/1.25
         n = len(x) * 3 // 2                # 16 to 24 kHz
         x = np.interp(np.arange(n) * 2/3, np.arange(len(x)), x).astype(np.int16)
         self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
@@ -161,6 +164,7 @@ class Duplex:
     def finalize(self, start, end):
         self.active = self.asked = time.monotonic()    # the transcript trails, an answer may beat it
         self.span = start, end
+        self.unheard += 1
 
     def flush(self, now):
         """File what was said once the words stop coming. They trail the sound by a second or more."""
@@ -222,6 +226,7 @@ class Duplex:
                     self.sound.put(base64.b64decode(e["delta"]))
                 elif kind == "session.input_transcript.delta":
                     self.heard += e["delta"]
+                    self.unheard, self.deaf_since = 0, time.monotonic()
                     self.heard_at = self.active = self.asked = time.monotonic()
                     self.partial(self.heard)
                 elif kind == "session.output_transcript.delta":
@@ -237,7 +242,10 @@ class Duplex:
                             self.waiting += 1
                         threading.Thread(target=self.run, args=(item,), daemon=True).start()   # looking takes seconds
                 elif kind == "error":
-                    self.events.put(("error", f"live voice: {e['error'].get('code')}", time.monotonic(), 0))
+                    code = e["error"].get("code")
+                    self.events.put(("error", f"live voice: {code}", time.monotonic(), 0))
+                    if "rate_limit" in str(code):   # it stays deaf after this. A fresh line hears again
+                        self.failed = "refused the sound"
                 elif kind == "session.closed":
                     break
         except Exception as error:
