@@ -15,7 +15,7 @@ from kit import aim, disc, flat, focus, key, light, obj, oval, palette, pivot, r
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("frames", nargs="*")
 parser.add_argument("--draft", action="store_true", help="quarter size, few samples")
-parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "renders")
+parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "renders/work")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)

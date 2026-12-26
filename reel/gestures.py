@@ -12,7 +12,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from focus.actions import ACTIONS, sequence
 
-out = root / "reel" / "renders"
+out = root / "reel" / "renders" / "work"
 poses = out / "poses"
 poses.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=str(out / "Project Focus.blend"))

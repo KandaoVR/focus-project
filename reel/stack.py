@@ -15,7 +15,7 @@ from stackbeats import BALL, DROPS, FRAMES, HEAD, SNAP, clock
 from stacksim import SHAPES
 from stage import Focus, film, key, panel, roll, room, start, steady, sunlight, track
 
-FALLS = np.load(Path(__file__).parent / "renders/stack-fall.npy")
+FALLS = np.load(Path(__file__).parent / "renders/work/stack-fall.npy")
 END = SNAP + 60                                           # the last shot, in film frames
 scene, cam, args = start("stack", FRAMES)
 focus = Focus()
@@ -33,7 +33,7 @@ scene.collection.objects.link(bpy.data.objects.new("Paper", mesh))
 
 PAINT = [(.02, .16, .42), (.93, .62, .06), (.86, .84, .78), (.02, .33, .27), (.72, .045, .035), (.93, .62, .06), (.02, .16, .42)]
 birch = grain(shader("Birch", (.72, .52, .32), .5), size=.0008, height=.00003)
-scan_of = bpy.data.images.load(str(next((Path(__file__).parent / "renders/assets/oak_veneer_01").rglob("*diff*"))))
+scan_of = bpy.data.images.load(str(next((Path(__file__).parent / "renders/work/assets/oak_veneer_01").rglob("*diff*"))))
 
 
 def stained(m, size=9.):

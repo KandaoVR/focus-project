@@ -20,7 +20,7 @@ const FEEL={
  asleep:{line:1,z:1,blush:.6,glow:.65,y:.04},
  duty:{w:.17,h:.07,r:.5,glow:.5},
  lost:{h:.27,uneven:-.3,smile:-.3}}
-const PLAY={'double-take':'shock','who-me':'guilty',caught:'guilty',busy:'sly',dare:'sly',dance:'laugh',nod:'happy',shake:'cross',sulk:'cross',startle:'shock',curious:'curious',hm:'ask',inspect:'zoom',zoom:'zoom',sigh:'sleepy'}
+const PLAY={'double-take':'shock','who-me':'guilty',caught:'guilty',busy:'sly',dare:'sly',dance:'laugh',nod:'happy',shake:'cross',sulk:'cross',startle:'shock',curious:'curious',hm:'ask',inspect:'zoom',zoom:'zoom',sigh:'sleepy',peek:'guilty','eye-roll':'cross','coast-clear':'curious'}
 export class Face{
  constructor(canvas){this.c=canvas;this.g=canvas.getContext('2d');this.now={...BASE,...FEEL.calm};this.v={};this.goal={...this.now};this.feel='calm'
   this.look=[0,0];this.eye=[0,0];this.blink=0;this.next=1.5;this.t=0;this.dart=[0,0];this.dartAt=0;this.talk=false;this.open=0;this.still=matchMedia('(prefers-reduced-motion: reduce)').matches

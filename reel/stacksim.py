@@ -1,4 +1,4 @@
-"""The physics of the tower, worked out once.   ./run.sh stacksim.py     -> renders/stack-fall.npy
+"""The physics of the tower, worked out once.   ./run.sh stacksim.py     -> renders/work/stack-fall.npy
 
 Done a hundred times larger, because the solver dislikes millimetres.
 """
@@ -87,7 +87,7 @@ def main():
             m = o.evaluated_get(graph).matrix_world
             path[f, i] = [*(m.translation/BIG), *m.to_quaternion()]
     path[0] = path[1]
-    out = Path(__file__).resolve().parent / "renders/stack-fall.npy"
+    out = Path(__file__).resolve().parent / "renders/work/stack-fall.npy"
     np.save(out, path)
     for f in (100, 122, 145, 175, 200, 212, 225, 240, 280, 325):
         print(f, "heights mm", (path[f, :, 2]*1000).round().astype(int).tolist(), "x", (path[f, :, 0]*1000).round().astype(int).tolist(), "y", (path[f, :, 1]*1000).round().astype(int).tolist())

@@ -68,7 +68,20 @@ Replace the four example numbers with the left, top, width and height of a box c
 * `frame_s` timestamps arrival, including device buffering and MCP transfer. `room_xy_px` estimates apparent scene motion. `lens_xy_px` tracks the central lens patch after compensating for the room via a homography. A dash means the measurement was unavailable. Check the lens crop manually if patch matches are unreliable. This is not an encoder angle or a measure of physical onset alone.
 * Gesture playback now checks for an already active motor before each scripted command. If it observes running followed by stopped, it requires two stable preview samples after stop. Otherwise it retains the three-sample check. Bench-test both behaviors. The mirror offset estimator passed an offline test with a known scene shift and independent lens motion. The new physical choreography still needs verification.
 
-For a visual study, after creating the Blender scene run `uv run --no-project --python 3.13 --with bpy==5.2.6 python reel/gestures.py`. Open `reel/renders/gestures.html` and scrub all five tracks together. The rendered angles follow the commands. Playback timing is illustrative. The study uses the original Blender model and no camera footage.
+### What the mirror showed
+
+Measured on the real head, with the room and its reflection as the encoder.
+
+| | Sideways | Up and down |
+| --- | --- | --- |
+| First movement after the command | 0.33 s | 0.33 to 0.7 s |
+| 10° takes | 0.33 s | 0.65 s, it gathers speed first |
+| 30° takes | 0.68 s | not measured |
+| Speed setting | ignored | matters: 100 is brisk, 60 soft, at 30 it may not move at all |
+
+A new command replaces the one in flight at once, and counts from where the head is then. So beats can be chained by sending the next command about 0.33 s before the last one ends. Six steps of 2° sent 0.16 s apart blend into a slow creep. The two axes never move together. Studio drops a command now and then. `type=absolute` did nothing. [neck.py](../focus/neck.py) holds these numbers.
+
+For a visual study, after creating the Blender scene run `uv run --no-project --python 3.13 --with bpy==5.2.6 python reel/gestures.py`. Open `reel/renders/work/gestures.html` and scrub all five tracks together. The rendered angles follow the commands. Playback timing is illustrative. The study uses the original Blender model and no camera footage.
 
 ## Next experiments, in order
 

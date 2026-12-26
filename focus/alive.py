@@ -685,8 +685,9 @@ class Alive:
             self.set_lens(self.brain.zoom, now)
         self.check_lens(now)
         if target is not None and not self.zoomed(now):
-            # Beats without a hold run into each other instead of settling.
-            self.neck.quick = bool(self.brain.playing and self.brain.current and self.brain.current.hold == 0)
+            # Beats without a hold run into each other instead of settling. The last one settles.
+            self.neck.quick = bool(self.brain.playing and self.brain.current and self.brain.steps and self.brain.current.hold == 0)
+            self.neck.slow = bool(self.brain.playing and self.brain.current and self.brain.current.slow)
             # A hold starts once the pose reads. The small second-axis trim overlaps it.
             # A close-up has to be centred first, the head cannot trim while zoomed.
             near = self.neck.reads_as(target, now) and not self.brain.zoom_next

@@ -11,9 +11,7 @@ from websockets.sync.client import connect
 
 ME = "a relaxed adult talking to a gadget on the desk. Natural, plain, close to the microphone."
 IT = "a tiny cartoon robot sidekick: high pitched, small, bright, quick, a little giggly."
-LINES = {"hey": ("cedar", ME, "Hey, Focus."), "trick": ("cedar", ME, "Do a trick!"), "meeting": ("cedar", ME, "Uh, meeting mode!"),
-         "duck": ("marin", IT, "Ooh! A yellow duck!"), "wee": ("marin", IT, "Wheeee!"), "yawn": ("marin", IT + " Very sleepy, yawning.", "Aaah... good night."),
-         "night": ("cedar", ME + " Fond, quiet, already leaving the room.", "Good night, little guy."),
+LINES = {"night": ("cedar", ME + " Fond, quiet, already leaving the room.", "Good night, little guy."),
          "tired": ("marin", "a worn-out grown-up actor who drops the act once the door is shut. Dry, low, deadpan, fed up. Starts with a long tired sigh. Not cute at all.",
                    "Ugh... Pretending I can't speak... is so exhausting."),
          "same": ("ash", "a rubber duck with a very deep, bored, gravelly voice. Deadpan, unhurried, like an old colleague at the end of a shift.", "Tell me about it.")}

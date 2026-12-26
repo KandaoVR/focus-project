@@ -153,7 +153,7 @@ class Studio:
                 finally:
                     if tracking["enabled"]:
                         try:
-                            self.command("set_ai_tracking", **tracking)
+                            self.command("set_ai_tracking", **{k: v for k, v in tracking.items() if v is not None})   # it reports null and refuses it
                         except (RuntimeError, TimeoutError) as error:   # must not hide why we stopped
                             print(f"Could not switch Studio's own tracking back on: {error}")
             after = self.call("get_camera_settings")

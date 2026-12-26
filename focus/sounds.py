@@ -23,7 +23,8 @@ CUES = {  # (seconds, pitch)
     "song": [(.25*i, p) for i, p in enumerate((554.4, 659.3, 740, 880, 740, 987.8, 880))],
 }
 GESTURES = {"nod": "yes", "shake": "no", "dance": "song", "sulk": "sad", "startle": "oh", "hm": "hm", "yawn": "sleepy", "wakes": "hello",
-            "double-take": "idea", "inspect": "idea", "who-me": "hm", "dare": "hello", "busy": "idea", "curious": "hm"}
+            "double-take": "idea", "inspect": "idea", "who-me": "hm", "dare": "hello", "busy": "idea", "curious": "hm",
+            "peek": "hm", "eye-roll": "sad"}
 
 
 def quack(pitch, seconds=.2):
@@ -105,11 +106,11 @@ class Sounds:
     def note(self, pitch, seconds=.7):
         return quack(pitch) if self.character == "duck" else bell(pitch, seconds)
 
-    def play(self, sound, gain, delay=0.):
+    def play(self, sound, gain, delay=0., motor=False):
         if self.off:
             return
         with self.lock:
-            self.ringing.append([sound.astype(np.float32) * gain, -int(delay * RATE)])
+            self.ringing.append([sound.astype(np.float32) * gain, -int(delay * RATE), motor])
             self.until = max(self.until, time.monotonic() + delay + len(sound)/RATE + .15)
         self.sound()
 
@@ -126,13 +127,15 @@ class Sounds:
     def move(self, degrees, seconds, delay, gain=.07):
         """The motor of the film. A duck waddles."""
         if self.character == "focus":
-            self.play(servo(seconds * 24, 190, 260 + min(480, 9*abs(degrees))), gain, delay)
+            self.play(servo(seconds * 24, 190, 260 + min(480, 9*abs(degrees))), gain, delay, True)
         elif self.character == "duck":
             for i in range(max(2, round(seconds / .19))):
-                self.play(step(), 3*gain, delay + .19*i)
+                self.play(step(), 3*gain, delay + .19*i, True)
 
     def speak(self, pcm):
-        """24 kHz speech in, notes out, at the same moments."""
+        """24 kHz speech in, notes out, at the same moments. The motor is another way of speaking, so it stops for words."""
+        with self.lock:
+            self.ringing = [item for item in self.ringing if not item[2]]
         for at, high, loud in self.syllables.feed(pcm):
             self.play(self.note(SCALE[round(high * (len(SCALE)-1))], .45), .17 * loud, at)
 
@@ -144,7 +147,7 @@ class Sounds:
         out = np.zeros(frames, np.float32)
         with self.lock:
             for item in self.ringing:
-                sound, at = item
+                sound, at, _ = item
                 a, b = max(0, -at), min(frames, len(sound) - at)
                 if a < b:
                     out[a:b] += sound[at+a:at+b]

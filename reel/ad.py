@@ -22,7 +22,7 @@ here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("frames", nargs="*")
 parser.add_argument("--draft", action="store_true", help="quarter size, few samples")
-parser.add_argument("--out", type=Path, default=here / "renders/ad")
+parser.add_argument("--out", type=Path, default=here / "renders/work/ad")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -40,7 +40,7 @@ dust(["Base", "Arm", "Barrel"], 220)
 
 def scan(name, pick=None):
     """Objects of a scan, at true size."""
-    with bpy.data.libraries.load(str(here / f"renders/assets/{name}/{name}.blend")) as (source, wanted):
+    with bpy.data.libraries.load(str(here / f"renders/work/assets/{name}/{name}.blend")) as (source, wanted):
         wanted.objects = [o for o in source.objects if pick is None or pick(o)]
     for o in wanted.objects:
         scene.collection.objects.link(o)
@@ -97,7 +97,7 @@ for loc, dims in [((-W-big/2, 0, 0), (big, 2*big, .03)), ((W+.35+big/2, 0, 0), (
 world = scene.world
 nodes, links = world.node_tree.nodes, world.node_tree.links
 sky = nodes.new("ShaderNodeTexEnvironment")
-sky.image = bpy.data.images.load(str(here / "renders/assets/photo_studio_loft_hall.exr"))
+sky.image = bpy.data.images.load(str(here / "renders/work/assets/photo_studio_loft_hall.exr"))
 where, turn = nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeMapping")
 turn.inputs["Rotation"].default_value = (0, 0, radians(150))
 room = next(n for n in nodes if n.type == "BACKGROUND")

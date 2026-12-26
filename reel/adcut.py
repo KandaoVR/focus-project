@@ -1,6 +1,6 @@
 """Finish the advert: sound, a little lens and film, the title.
 
-    uv run --project .. python adcut.py [FRAME ...]     renders/ad -> renders/focus-advert.mp4, or stills to check
+    uv run --project .. python adcut.py [FRAME ...]     renders/work/ad -> renders/focus-advert.mp4, or stills to check
 """
 from functools import partial
 from pathlib import Path
@@ -10,19 +10,18 @@ import numpy as np
 
 from adbeats import CLOSE, CRASH, FRAMES, GLOW, HEAD, TITLE, WIDE
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from finish import encode, finish
+from finish import encode, finish, here, work
 from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
 
-here = Path(__file__).resolve().parent / "renders"
 only = [int(a) for a in sys.argv[1:]]
-frames = {n: here / f"ad/frame_{n:04d}.png" for n in only or range(1, FRAMES + 1)}
+frames = {n: work / f"ad/frame_{n:04d}.png" for n in only or range(1, FRAMES + 1)}
 if missing := [f.name for f in frames.values() if not f.exists()]:
     raise SystemExit(f"{len(missing)} frames missing, first {missing[0]}. Run: ./run.sh ad.py 1-{FRAMES}")
 
 
 if only:
     for n in only:
-        finish(frames[n], n, TITLE).save(here / f"adcut_{n:04d}.png")
+        finish(frames[n], n, TITLE).save(work / f"adcut_{n:04d}.png")
     raise SystemExit
 
 mix = np.zeros((RATE * FRAMES // FPS, 2))
@@ -53,7 +52,7 @@ chord = sum(a * np.sin(2*np.pi*f*pad + 1.5*np.sin(2*np.pi*.13*pad + p)) for f, a
 at(CRASH + 7, fade(chord / 3.3 * (1 - np.exp(-pad*1.6)), .05, 1.4), .15)
 for f, note in ((TITLE, 830.6), (TITLE + 6, 1108.7), (TITLE + 12, 1396.9)):
     at(f, bell(note, 2.4), .06)
-save(mix, here / "advert.wav")
+save(mix, work / "advert.wav")
 
 finish(frames[318], 318, TITLE).save(here / "focus-advert-cover.jpg", quality=95)
-encode((finish(f, n, TITLE) for n, f in frames.items()), here / "advert.wav", here / "focus-advert.mp4")
+encode((finish(f, n, TITLE) for n, f in frames.items()), work / "advert.wav", here / "focus-advert.mp4")

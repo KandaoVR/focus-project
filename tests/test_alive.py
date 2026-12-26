@@ -10,6 +10,7 @@ import numpy as np
 
 from focus.alive import Alive
 from focus.brain import MOVES, Brain
+from focus.neck import GAIN, Neck
 from focus.calls import is_call
 from focus.people import People, Person
 from focus.slam import Map, bearing
@@ -147,7 +148,7 @@ class BrainTests(unittest.TestCase):
     def test_gestures_come_home_inside_the_envelope(self):
         for name, beats in MOVES.items():
             self.assertEqual(beats[-1][:2], (0, 34) if name == "yawn" else (0, 0), name)      # it stays down asleep
-            self.assertTrue(all(abs(p) <= 36 and abs(t) <= (34 if name in {"yawn", "wakes"} else 12) and h <= 2.5 for p, t, h in beats), name)
+            self.assertTrue(all(abs(p) <= 36 and abs(t) <= (34 if name == "yawn" else 20) and h <= 2.5 for p, t, h, *_ in beats), name)
 
     def test_only_listens_when_spoken_to(self):
         self.assertIsNone(self.brain.hear("let's go dance tonight with everyone", 0, 1, 1))
@@ -494,7 +495,7 @@ class CharacterTake(_Simulated):
         app, _ = self.app()
         app.mouth = type("Mouth", (), dict(silent=False, busy=False, speak=True, hush=lambda s: None, say=lambda s, *a, **k: False))()
         app.sounds, heard = Sounds("focus"), []
-        app.sounds.play = lambda sound, gain, delay=0.: heard.append(gain)
+        app.sounds.play = lambda sound, gain, delay=0, motor=False: heard.append(gain)
         app.neck.on_move = app.hum
         app.events.put(("panel", ("nod", None), self.now, 0))
         self.step(app, 3)
@@ -538,6 +539,47 @@ class TellingApartTests(unittest.TestCase):
         self.assertGreater(asked[0][0], 240)            # cut from the sharp picture
 
 
+class NeckTests(unittest.TestCase):
+    """What the mirror showed: chains, creeps, dropped orders and a tilt that takes its time."""
+
+    def setUp(self):
+        self.orders = []
+        studio = type("S", (), dict(call=lambda s, name, **a: self.orders.append(a)))()
+        self.room = Map()
+        self.room.tracked = True
+        self.neck = Neck(studio, self.room)
+
+    def test_chained_beats_overlap_and_notice_a_dropped_order(self):
+        n = self.neck
+        n.quick = True
+        self.assertFalse(n.aim(np.array([16., 0]), 0.))
+        self.assertLess(n.busy_until, .45)                      # before the head has got there
+        self.room.pose = np.array([4., 0])
+        self.assertFalse(n.aim(np.array([-16., 0]), n.busy_until))
+        self.assertEqual((self.orders[1]["direction"], self.orders[1]["angle"]), ("left", round(32*GAIN, 1)))
+        self.room.pose = np.array([16., 0])
+        self.assertFalse(n.lost_order(n.began + .4))            # too early to tell
+        self.assertTrue(n.aim(np.array([16., 0]), n.began + .8))    # never left, so that order was lost and it is there already
+        self.assertEqual(len(self.orders), 2)
+
+    def test_creeps_sideways_in_small_steps(self):
+        self.neck.slow = True
+        t = 0.
+        while not self.neck.aim(np.array([9., 0]), t) and t < 5:
+            t += .05
+        self.assertGreater(len(self.orders), 4)
+        self.assertLess(max(o["angle"] for o in self.orders), 2)
+
+    def test_waits_for_a_coasting_tilt(self):
+        n = self.neck
+        n.aim(np.array([0., 10]), 0.)
+        for i in range(1, 16):                                  # slower than usual, still on its way after 1.4 s
+            self.room.pose = np.array([0., min(10, .7*i)])
+            n.arrived(i*.1)
+            n.aim(np.array([0., 10]), i*.1)
+        self.assertEqual(len(self.orders), 1)
+
+
 class SoundTests(unittest.TestCase):
     def test_syllables_become_notes(self):
         t = np.arange(24000) / 24000
@@ -564,6 +606,9 @@ class SoundTests(unittest.TestCase):
             s.cue("idea")
             s.stop()
             self.assertFalse(s.busy or s.mix(480).any())
+            s.move(30, .6, 0)
+            s.speak(bytes(960))                 # words, so no humming under them
+            self.assertEqual(s.ringing, [])
         s.off = True
         s.cue("idea")
         self.assertEqual(s.ringing, [])

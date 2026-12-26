@@ -1,6 +1,6 @@
-"""Sound and finish for the four short films.
+"""Sound and finish for the short films.
 
-    uv run --project .. python short.py pads|statues|stack|secret [--from DIR] [FRAME ...]     -> renders/focus-NAME.mp4, or stills
+    uv run --project .. python short.py pads|statues|stack|secret|copycat [--from DIR] [FRAME ...]     -> renders/focus-NAME.mp4, or stills
 """
 from functools import partial
 from pathlib import Path
@@ -10,7 +10,7 @@ import wave
 
 import numpy as np
 
-from finish import encode, finish, here
+from finish import encode, finish, here, work
 from focus.sounds import chord, quack
 from focus.synth import FPS, RATE, band, bell, clock, fade, put, save, servo, step, tick
 
@@ -56,7 +56,7 @@ def whoosh(seconds, low=200, high=3500):
 
 
 def voice(name):
-    with wave.open(str(here / f"voices/{name}.wav")) as w:
+    with wave.open(str(work / f"voices/{name}.wav")) as w:
         x = np.frombuffer(w.readframes(w.getnframes()), np.int16) / 32768
         x = np.interp(np.arange(0, len(x), w.getframerate()/RATE), np.arange(len(x)), x)
     return x / np.abs(x).max()
@@ -155,7 +155,7 @@ def stack(at, b):
     at(b.SNAP - 1, tick(2900), .2)
     at(b.SNAP + 2, whoosh(1.7, 60, 900), .30)              # slow motion
     at(b.SNAP + 2, slide(620, 105, 1.75), .05)
-    path = np.load(here / "stack-fall.npy")
+    path = np.load(work / "stack-fall.npy")
     jolt = np.abs(np.diff(path[:, :, 2], 2, axis=0))       # a block that stops falling makes a noise
     for i in range(1, path.shape[1]):
         for t in range(b.SNAP + 4, 236):
@@ -166,7 +166,11 @@ def stack(at, b):
 
 
 def secret(at, b):
-    motor(at, b.HEAD, 1.2)
+    # The motor is its other way of speaking, so it never hums under words.
+    words = ((b.TIRED - 2, b.DUCK), (b.SAME, b.SAME + 32))
+    for a, c in zip(b.HEAD, b.HEAD[1:]):
+        if not any(a[0] < end and c[0] > start for start, end in words):
+            motor(at, (a, c), 1.2)
     at(b.NIGHT, voice("night"), .42, .25)
     beep = lambda f, *notes: [at(f + 4*i, bell(n, .8), .13) for i, n in enumerate(notes)]
     beep(b.YES, 830.6, 1108.7, 1396.9)                     # as if it knew no words
@@ -183,27 +187,64 @@ def secret(at, b):
     at(b.OPEN[0] - 7, step(), .2, .6)
     at(b.OPEN[0], tick(1300), .2, .5)
     at(b.OPEN[0], slide(150, 230, .3), .04, .5)
-    beep(b.AGAIN, 830.6, 1108.7, 1396.9)
-    at(b.SQUEAK, quack(1150, .16), .2, .3)
+    for again, squeak in zip(b.AGAIN, b.SQUEAK):
+        beep(again, 830.6, 1108.7, 1396.9)
+        at(squeak, quack(1150, .16), .2, .3)
     ending(at, b.TITLE, b.FRAMES, .8)
 
 
-SAYS = [(6, 50, "Good night, little guy."), (164, 200, "Ugh…"), (189, 229, "Pretending I can’t speak…"), (242, 279, "…is so exhausting."), (286, 316, "Tell me about it.")]
+def copycat(at, b):
+    """Focus asks in bells, the box answers through its buzzer."""
+    buzz = lambda pitch, long=.09: fade(np.tanh(2.5*np.sin(2*np.pi*pitch*clock(long))), .004, .02)
+    motor(at, b.HEAD, 1.4)
+    at(b.ON, tick(1500), .15, .4)
+    for i, n in enumerate((5, 8, 10)):
+        at(b.ON + 2 + 3*i, buzz(2*SCALE[n], .07), .06, .4)
+    at(b.ON + 3, bell(1661.2, .8), .10, -.3)               # oh!
+    at(29, tick(2400), .09, .4)
+    for f, n in b.CALLS:
+        at(f, bell(SCALE[n], 1.), .15, -.3)
+        at(f, tok(150), .22)
+    for f, n in b.ANSWERS:
+        at(f, buzz(2*SCALE[n]), .07, .4)
+        at(f, tok(230), .12, .4)
+    for i, n in enumerate((5, 7, 8, 10)):                  # the difficult one
+        at(b.WIGGLE + 1 + 4*i, bell(SCALE[n], .8), .13, -.3)
+        at(b.WIGGLE + 25 + 4*i, buzz(2*SCALE[n], .07), .07, .4)
+    for f in (145, b.WIGGLE, 169, 181, 193):
+        at(f, kick(), .4)
+    at(211, tick(2400), .20, .3)                           # blink
+    at(217, tick(1900), .16, .3)
+    at(b.TRY + 1, slide(415, 560, .25), .05, -.3)
+    for f in (240, 244, 248):                              # nnngh
+        at(f, servo(4, 210, 330), .07, -.3)
+    at(b.LAMP[0], tok(300, .1), .30, -.2)                  # off
+    at(b.LAMP[1], tick(1200), .2, -.2)                     # and on
+    at(b.LAMP[1], bell(1108.7, 1.2), .10, -.2)
+    at(b.HAPPY[0], buzz(1661.2, .06), .06, .4)
+    at(b.HAPPY[0] + 4, buzz(2217.5, .10), .06, .4)
+    for f in b.TOGETHER:
+        at(f, tick(2100), .18)
+        at(f, bell(1396.9, .9), .06)
+    ending(at, b.TITLE, b.FRAMES)
+
+
+SAYS = [(6, 50, "Good night, little guy."), (200, 236, "Ugh…"), (225, 265, "Pretending I can’t speak…"), (278, 315, "…is so exhausting."), (322, 352, "Tell me about it.")]
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("name", choices=["pads", "statues", "stack", "secret"])
+    p.add_argument("name", choices=["pads", "statues", "stack", "secret", "copycat"])
     p.add_argument("--from", dest="folder", type=Path)
     p.add_argument("stills", nargs="*", type=int)
     a = p.parse_args()
     b = importlib.import_module(a.name + "beats")
     title = 1 + b.BEAT*b.LAST if a.name == "pads" else b.TITLE
-    folder = a.folder or here / a.name
+    folder = a.folder or work / a.name
     says = lambda n: next((s for x, y, s in reversed(SAYS) if x <= n < y), None) if a.name == "secret" else None
-    one = lambda n: finish(folder / f"frame_{n:04d}.png", n, title, says(n), 1.5 if a.name in ("pads", "stack") else 1.)
+    one = lambda n: finish(folder / f"frame_{n:04d}.png", n, title, says(n), {"pads": 1.4, "stack": .6}.get(a.name, 1.))
     if a.stills:
         for n in a.stills:
-            one(n).save(here / f"{a.name}cut_{n:04d}.png")
+            one(n).save(work / f"{a.name}cut_{n:04d}.png")
         raise SystemExit
     if missing := [n for n in range(1, b.FRAMES + 1) if not (folder / f"frame_{n:04d}.png").exists()]:
         raise SystemExit(f"{len(missing)} frames missing, first {missing[0]}. Run: ./run.sh {a.name}.py 1-{b.FRAMES}")
@@ -211,8 +252,8 @@ if __name__ == "__main__":
     air = clock(b.FRAMES / FPS)[:len(mix)]
     mix += (.006*band(len(air), 60, 500) + .002*band(len(air), 1500, 5000))[:, None]
     globals()[a.name](partial(put, mix), b)
-    save(mix, here / f"{a.name}.wav")
+    save(mix, work / f"{a.name}.wav")
     out = here / f"focus-{a.name}{'-draft' if a.folder else ''}.mp4"
     if not a.folder:
         one(b.FRAMES).save(here / f"focus-{a.name}-cover.jpg", quality=95)
-    encode(map(one, range(1, b.FRAMES + 1)), here / f"{a.name}.wav", out)
+    encode(map(one, range(1, b.FRAMES + 1)), work / f"{a.name}.wav", out)

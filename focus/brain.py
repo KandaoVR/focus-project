@@ -12,23 +12,28 @@ NAP = 300.      # seconds without a word to it before it falls asleep
 CHAT = 20.      # seconds of silence before a conversation counts as over
 CLOSE = 70      # a close-up that keeps some room around the thing
 
-# Poses relative to where the gesture began: pan, tilt, hold after arrival.
-# The motor eases in and ignores its speed setting, so only a big swing looks fast.
+# Poses relative to where the gesture began: pan, tilt, hold after arrival, and SLOW to sneak there.
+# Tuned in front of a mirror. One axis per beat, the motors take turns anyway. Sideways is quick,
+# up and down gathers speed first, so surprise goes sideways and feelings go up and down.
+SLOW = True
 MOVES = {
-    "nod": ((0, 9, 0), (0, -3, 0), (0, 7, 0), (0, 0, 0)),
-    "shake": ((-14, 0, 0), (14, 0, 0), (-10, 0, 0), (0, 0, 0)),
-    "dance": ((-18, -4, 0), (18, -4, 0), (-18, 5, 0), (18, 5, 0), (0, -9, .2), (0, 0, 0)),
-    "sulk": ((-34, 10, 2.2), (-20, 7, .5), (-34, 10, 1.1), (0, 0, 0)),
-    "startle": ((0, -12, .15), (-20, -6, .4), (0, 0, 0)),
-    "curious": ((8, -4, .5), (-6, 4, .5), (0, 0, 0)),
-    "sigh": ((0, -4, .3), (0, 9, 1.2), (0, 0, 0)),
-    "double-take": ((-34, 0, .5), (6, 0, .7), (0, 0, 0)),
-    "who-me": ((-30, -3, .45), (26, -3, .45), (0, 0, 0)),
-    "busy": ((-26, 9, .5), (-36, 9, .4), (-26, -8, .8), (0, 0, 0)),
-    "yawn": ((0, -12, 1.1), (7, 4, .5), (9, 13, .9), (8, 3, .3), (9, 18, 1.2), (0, 34, 0)),   # nods off, jerks up, gives in
-    "wakes": ((0, 16, .7), (-20, -3, .9), (18, -3, .9), (0, 0, 0)),     # lifts its head, looks around, no fuss
+    "nod": ((0, 10, 0), (0, -2, 0), (0, 0, 0)),
+    "shake": ((-11, 0, 0), (11, 0, 0), (-11, 0, 0), (9, 0, 0), (0, 0, 0)),
+    "dance": ((-16, 0, 0), (16, 0, 0), (-16, 0, 0), (16, 0, 0), (0, 0, 0), (0, -9, .1), (0, 5, 0), (0, 0, 0)),
+    "sulk": ((-34, 0, 0), (-34, 12, 1.8), (-22, 12, .5, SLOW), (-34, 12, .9), (0, 0, 0)),
+    "startle": ((-15, 0, 0), (-15, -10, .6), (0, 0, 0)),
+    "curious": ((9, 0, .5, SLOW), (9, -6, .5), (-6, 0, .4), (0, 0, 0)),
+    "sigh": ((0, -5, .2), (0, 20, 1.3, SLOW), (0, 0, 0)),
+    "double-take": ((-30, 0, .55), (-36, 0, .3, SLOW), (3, 0, .9), (0, 0, 0)),
+    "who-me": ((-30, 0, .4), (28, 0, .4), (0, 0, .4), (0, -8, .7), (0, 0, 0)),
+    "busy": ((-28, 0, 0), (-28, -11, .4), (-14, -11, .5, SLOW), (0, 0, 0)),                    # whistling, nothing to see here
+    "coast-clear": ((34, 0, .5), (-34, 0, .6), (0, 0, .4)),                                  # has everybody left?
+    "eye-roll": ((0, -18, .5), (12, -18, .2, SLOW), (12, 6, .4), (0, 0, 0)),
+    "peek": ((-34, 0, 1.), (-14, 0, .7, SLOW), (0, 0, .5)),
+    "yawn": ((0, -12, 1.1), (0, 10, .6, SLOW), (0, 2, .3), (0, 16, 1.2, SLOW), (0, 34, 0)),    # nods off, jerks up, gives in
+    "wakes": ((0, -3, .7), (-22, -3, .7), (18, -3, .7), (0, 0, 0)),     # lifts its head, looks around, no fuss
     "hm": ((0, -6, .7), (0, 0, .9)),                          # you looked at it: yes? what is it?
-    "dare": ((0, -12, .5), (0, 9, .8), (0, 0, 0)),
+    "dare": ((0, -14, .5), (0, 8, 1., SLOW), (0, 0, 0)),
 }
 IDLE = ("curious", "wander", "wander", "inspect", "inspect")   # by itself it only looks around, quietly
 
@@ -39,6 +44,7 @@ class Step:
     hold: float = 0.
     name: str = ""
     zoom: int = 0                  # lens level while holding
+    slow: bool = False             # sneaks there
 
 
 class Mood:
@@ -103,11 +109,11 @@ class Brain:
 
     def play(self, name, now, anchor=None):
         base = np.array(self.room.pose if anchor is None else anchor, float)
-        side = self.rng.choice((-1, 1)) if name not in ("nod", "startle", "sigh") else 1
-        widest = max((pan for pan, _, _ in MOVES[name]), key=abs)
+        side = self.rng.choice((-1, 1)) if name not in ("nod", "sigh") else 1
+        widest = max((beat[0] for beat in MOVES[name]), key=abs)
         if abs(widest) > 20:
             side = self.safe(base, side * widest) * (1 if widest > 0 else -1)
-        self.steps = deque(Step(base + [side*pan, tilt], hold, name) for pan, tilt, hold in MOVES[name])
+        self.steps = deque(Step(base + [side*pan, tilt], hold, name, slow=bool(slow)) for pan, tilt, hold, *slow in MOVES[name])
         self.current, self.playing, self.idle = None, name, False
         self.note(now, f"plays {name}")
 
@@ -292,7 +298,7 @@ class Brain:
             self.say("[your best friend asks whether you know them. you do]" if known
                      else "[someone you have not been introduced to asks who they are]")
         elif name == "trick":
-            self.play(self.rng.choice(("double-take", "busy", "who-me", "dare", "dance")), now)
+            self.play(self.rng.choice(("double-take", "busy", "who-me", "dare", "dance", "peek", "eye-roll", "coast-clear")), now)
         else:
             self.play(name, now)
         return None

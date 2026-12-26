@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from focus.synth import FPS
 
-here = Path(__file__).resolve().parent / "renders"
+here = Path(__file__).resolve().parent / "renders"      # finished films. Everything else is in work/
+work = here / "work"
 
 
 def font(size, weight):

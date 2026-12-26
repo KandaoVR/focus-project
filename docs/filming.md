@@ -1,6 +1,6 @@
 # Reel 01 · Caught looking
 
-Two versions share one beat sheet. **All-Blender** is finished and ready to post. **You + Blender** uses your real walk-by with the real Focus, then cuts into the Blender punch-in and end card.
+Two versions share one beat sheet. **All-Blender** was superseded by the advert below, its frames are gone, the scene still renders. **You + Blender** uses your real walk-by with the real Focus, then cuts into the Blender punch-in and end card.
 
 | Time | Frames at 24 fps | What we see |
 | --- | --- | --- |
@@ -16,12 +16,12 @@ Two versions share one beat sheet. **All-Blender** is finished and ready to post
 
 ```sh
 cd reel
-./run.sh build.py --draft --out renders/draft 1 66 93 110 141 200   # quick look, about a minute
-caffeinate -i ./run.sh build.py --out renders/master 1-288          # about 50 minutes on an M4, resumes if stopped
+./run.sh build.py --draft --out renders/work/draft 1 66 93 110 141 200   # quick look, about a minute
+caffeinate -i ./run.sh build.py --out renders/work/master 1-288          # about 50 minutes on an M4, resumes if stopped
 ./finish.sh                                                # adds sound, writes renders/project-focus.mp4
 ```
 
-Timing and poses are plain tables in [build.py](../reel/build.py). Delete the affected frames from `renders/master` after editing, or the old ones are kept. Beats in [sound.py](../reel/sound.py) use the same frame numbers.
+Timing and poses are plain tables in [build.py](../reel/build.py). Delete the affected frames from `renders/work/master` after editing, or the old ones are kept. Beats in [sound.py](../reel/sound.py) use the same frame numbers.
 
 ## You + Blender
 
@@ -80,30 +80,15 @@ This pushes in over your last half second and cuts to the Blender lens inside th
 > When I look at it, it pretends it wasn't looking at me.
 > Project Focus · link on screen
 
-## The second film: a night on the desk
-
-Fifteen seconds that loop, with the real face from the app and the robot body it could live in. Asleep, "Hey, Focus", looks around, finds the duck, does a trick, snaps into meeting mode, falls asleep again.
-
-```bash
-cd reel
-python3 faces.py renders/face                                  # the app's own face, one picture per frame. Needs Chrome
-uv run --project .. --extra voice python voices.py renders/voices   # six spoken lines, a few cents, once
-./run.sh demo.py --draft --out renders/draft 1 44 107 134 170 215 262 330   # quick look
-caffeinate -i ./run.sh demo.py 1-360                           # about 35 minutes on an M4, resumes if stopped
-uv run --project .. python cut.py                              # sound, captions, renders/focus-night.mp4 and a cover
-```
-
-[beats.py](../reel/beats.py) is the one beat sheet for picture, face, captions and sound. Both voices are AI voices, so say so in the post. The method follows the demo-video guide in [AHA-3D](https://github.com/KevinXu02/aha-3d): check the framing in cheap drafts, then the light, then a whole moving draft, and only then the master.
-
-## The third film: the advert
+## The advert
 
 The first storyboard again, now photoreal, on an accurate Focus. 14.5 seconds. The ring lights up, somebody's shadow crosses a sunlit wall, Focus follows, gets caught, looks away, peeks, and the camera rushes in.
 
 ```bash
 cd reel
 python3 assets.py                                              # scanned oak, plaster, books, plant, studio light. Once, about 190 MB
-./run.sh look.py renders/look.png                              # the model alone, to hold against photos of the real one
-./run.sh ad.py --draft --out renders/draft 5 40 104 150 200 230 318    # quick look
+./run.sh look.py renders/work/look.png                              # the model alone, to hold against photos of the real one
+./run.sh ad.py --draft --out renders/work/draft 5 40 104 150 200 230 318    # quick look
 caffeinate -i ./run.sh ad.py 1-348                             # about an hour on an M4, resumes if stopped
 uv run --project .. python adcut.py                            # sound, lens bloom, grain, text, renders/focus-advert.mp4 and a cover
 ```
@@ -112,9 +97,11 @@ uv run --project .. python adcut.py                            # sound, lens blo
 
 What made it look real, in order of effect: the true shape of the product, real-world scale, scanned surfaces, one low sun through a window, an 85–100 mm lens focused on the glass, and a little grain and bloom at the end. Method from [codex-blender-skill](https://github.com/zwl0520/codex-blender-skill), [claude-blender-skills](https://github.com/mromidev/claude-blender-skills) and [blender-skills](https://github.com/arjun988/blender-skills). Scans by [Poly Haven](https://polyhaven.com), CC0.
 
-## Four short ones
+## Short ones
 
-Same accurate Focus, four different jokes. No text except the title, and subtitles where somebody speaks.
+Finished films and covers are in `reel/renders`. Frames, sound, voices and scans are in `reel/renders/work`.
+
+Same accurate Focus, different jokes. No text except the title, and subtitles where somebody speaks.
 
 | Film | What happens |
 | --- | --- |
@@ -122,15 +109,16 @@ Same accurate Focus, four different jokes. No text except the title, and subtitl
 | `statues` | Red light, green light, against three rubber ducks. Where did they go? |
 | `stack` | A tower grows on its head, one block a beat. Then a ball rolls by. |
 | `secret` | It only beeps while you are in the room. Then the door shuts. |
+| `copycat` | The new flatmate, an Aibox Mini, is all face and copies every move. Then it blinks. |
 
 ```bash
 cd reel
 python3 assets.py
 ./run.sh stacksim.py                                           # the fall of the tower, real physics, four seconds
-uv run --project .. --extra voice python voices.py renders/voices   # the lines of secret, a few cents, once
-./run.sh pads.py --draft --out renders/draft 20 90 170 215 305 # quick look
-caffeinate -i ./run.sh pads.py 1-336                           # statues 1-336, stack 1-346, secret 1-408
+uv run --project .. --extra voice python voices.py renders/work/voices   # the lines of secret, a few cents, once
+./run.sh pads.py --draft --out renders/work/draft 20 90 170 215 305 # quick look
+caffeinate -i ./run.sh pads.py 1-336                           # statues 1-336, stack 1-346, secret 1-468, copycat 1-360
 uv run --project .. python short.py pads                       # sound, finish, renders/focus-pads.mp4 and a cover
 ```
 
-Each film is a beat sheet (`padsbeats.py` and so on) and a scene. [stage.py](../reel/stage.py) is what they share, [short.py](../reel/short.py) has the sound. The voices in `secret` are AI voices, so say so in the post.
+Each film is a beat sheet (`padsbeats.py` and so on) and a scene. [stage.py](../reel/stage.py) is what they share, [short.py](../reel/short.py) has the sound. The box in `copycat` was modelled from shop pictures and its size is a guess, change `MM` in [copycat.py](../reel/copycat.py) once it is on the desk. The voices in `secret` are AI voices, so say so in the post.

@@ -18,7 +18,7 @@ def start(name, frames, samples=40):
     parser = argparse.ArgumentParser()
     parser.add_argument("frames", nargs="*")
     parser.add_argument("--draft", action="store_true", help="quarter size, few samples")
-    parser.add_argument("--out", type=Path, default=HERE / f"renders/{name}")
+    parser.add_argument("--out", type=Path, default=HERE / f"renders/work/{name}")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -38,7 +38,7 @@ def start(name, frames, samples=40):
 
 def scan(name, pick=None):
     """Objects of a scan, at true size."""
-    with bpy.data.libraries.load(str(HERE / f"renders/assets/{name}/{name}.blend")) as (source, wanted):
+    with bpy.data.libraries.load(str(HERE / f"renders/work/assets/{name}/{name}.blend")) as (source, wanted):
         wanted.objects = [o for o in source.objects if pick is None or pick(o)]
     for o in wanted.objects:
         bpy.context.scene.collection.objects.link(o)
@@ -142,7 +142,7 @@ def sunlight(direction, energy, color, soft=.53):
 def room(name, strength, turn=150):
     nodes, links = bpy.context.scene.world.node_tree.nodes, bpy.context.scene.world.node_tree.links
     sky, where, spin = nodes.new("ShaderNodeTexEnvironment"), nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeMapping")
-    sky.image = bpy.data.images.load(str(HERE / f"renders/assets/{name}.exr"))
+    sky.image = bpy.data.images.load(str(HERE / f"renders/work/assets/{name}.exr"))
     spin.inputs["Rotation"].default_value = (0, 0, radians(turn))
     back = next(n for n in nodes if n.type == "BACKGROUND")
     links.new(where.outputs["Generated"], spin.inputs[0])
