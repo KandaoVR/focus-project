@@ -151,7 +151,7 @@ class Studio:
                 try:
                     self.command("stop_move_gimbal")
                 finally:
-                    if tracking["enabled"]:
+                    if self.tracking:           # the app may have decided against it
                         try:
                             self.command("set_ai_tracking", **{k: v for k, v in tracking.items() if v is not None})   # it reports null and refuses it
                         except (RuntimeError, TimeoutError) as error:   # must not hide why we stopped

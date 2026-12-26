@@ -451,6 +451,32 @@ class ScanTake(_Simulated):
         self.assertLess(len(self.moves()), 3)
         self.assertEqual(app.settings, {"mic": "off"})
 
+    def downs(self):
+        return sum(a["angle"] for a in self.moves() if a["direction"] == "down")
+
+    def test_off_during_the_scan_puts_the_head_down(self):
+        app = self.asleep_studio()
+        app.events.put(("panel", ("power", "off"), 0, 0))
+        with self.assertRaisesRegex(RuntimeError, "Stopped"):
+            app.wake()
+        self.assertTrue(app.leaving)
+        self.assertGreater(self.downs(), 25)
+
+    def test_off_after_stop_puts_the_head_down(self):
+        app, _ = self.app()
+        app.events.put(("panel", ("stop", None), self.now, 0))
+        self.step(app, 1)
+        self.studio.log.clear()
+        app.events.put(("panel", ("power", "off"), self.now, 0))
+        for _ in range(400):
+            if app.stopping.is_set():
+                break
+            app.tick()
+        self.assertTrue(app.stopping.is_set())
+        app.tuck_in()
+        self.assertGreater(self.downs(), 25)
+        self.assertGreater(app.neck.end[1], 25)
+
     def test_starts_even_when_people_hide_the_room(self):
         app = self.asleep_studio()
         rng = np.random.default_rng(5)
@@ -461,7 +487,7 @@ class ScanTake(_Simulated):
         self.studio.raw = busy
         app.wake()
         self.assertTrue(app.ready)
-        self.assertNotIn("reset_gimbal", [n for _, n, _ in self.studio.log])
+        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 1)
         np.testing.assert_allclose(self.studio.pose(self.now + 3), [0, 0], atol=4)
         self.step(app, 5)
 
@@ -470,7 +496,21 @@ class ScanTake(_Simulated):
         self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]
         with self.assertRaisesRegex(RuntimeError, "Could not see"):
             app.wake()
-        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 1)
+        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 2)
+
+    def test_waking_centres_the_head_first(self):
+        app, _ = self.app()
+        app.brain.sleep(self.now)
+        self.step(app, 12)
+        self.assertGreater(self.studio.pose()[1], 20)
+        self.studio.log.clear()
+        app.brain.wake_up(self.now)
+        self.step(app, 1.5)
+        self.assertEqual([n for _, n, _ in self.studio.log if "gimbal" in n], ["reset_gimbal"])
+        self.step(app, 13)
+        self.assertIsNone(app.homing_at)
+        self.assertTrue(self.moves())                       # then it looks around
+        self.assertLess(abs(self.studio.pose()[1]), 12)
 
     def test_no_scan_during_a_call(self):
         app = self.asleep_studio(virtual_camera_enabled=True)

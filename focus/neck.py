@@ -32,6 +32,7 @@ class Neck:
         self.on_move = lambda degrees, seconds: None    # for the sound of it
         self.misses = [0, 0]           # orders in a row that this axis ignored, as the room saw it
         self.on_stuck = lambda axis: None
+        self.retry_at = 0.
         self.early = False             # handed over while still coasting to self.end
 
     def moving(self, now):
@@ -51,7 +52,7 @@ class Neck:
               and last is not None and np.linalg.norm(pose - last) > .4):
             self.busy_until = now + .15     # tilting takes as long as it takes. A second order now would add up
 
-    def judge(self):
+    def judge(self, now):
         """Compare the last order with what the room says happened. A motor that ignores two in a row gets no more."""
         if self.order is None:
             return
@@ -64,6 +65,7 @@ class Neck:
         else:
             self.misses[axis] += 1
             if self.misses[axis] == 2:
+                self.retry_at = now + 30        # maybe it was only at its stop
                 self.on_stuck(axis)
 
     def lost_order(self, now):
@@ -91,7 +93,9 @@ class Neck:
         if self.moving(now):
             return False
         goal, target = target, np.clip(target, -self.reach, self.reach)
-        self.judge()
+        self.judge(now)
+        if max(self.misses) >= 2 and now > self.retry_at:
+            self.misses = [min(m, 1) for m in self.misses]
         # By the time the next command bites, a coasting head has reached its end.
         here = self.end if self.early and not self.lost_order(now) else self.room.pose
         error = (target - here) * [m < 2 for m in self.misses]

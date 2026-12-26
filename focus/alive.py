@@ -5,7 +5,6 @@ is a relative command that ends by itself, so a crash cannot leave the head turn
 """
 from collections import deque
 import base64
-import json
 import os
 import queue
 import signal
@@ -22,7 +21,7 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
-from .neck import GAIN, LATENCY, Neck
+from .neck import GAIN, LATENCY, Neck, travel_time
 from .panorama import Panorama
 from .people import People
 from .slam import Map, bearing
@@ -33,9 +32,9 @@ from .things import Things
 from .wake import WAKE, Wake
 
 MODES = {"meeting", "resume", "focus", "spontaneous"}
-HEAD = LOCAL / "head.json"      # how far down it was left, for the next launch
 ZOOM = .0093    # magnification per zoom level, measured. Level 100 is 1.93x.
 LOST = "Could not see anything. Is the head stuck or facing the desk? Replug it, or add light, and retry."
+DOWN = 34.      # chin on its chest
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
 
@@ -215,7 +214,6 @@ class Alive:
                 return self.learn(span)
             except RuntimeError as error:
                 if str(error) == "Scan ended: meeting":
-                    self.slump, self.neck.end = self.slump + self.neck.end, np.zeros(2)
                     self.room.reset()
                     continue
                 if str(error) != LOST:
@@ -225,13 +223,8 @@ class Alive:
                 if last:
                     raise
                 last = True
-                print("  once more, the camera centres itself first", flush=True)
+                print("  once more", flush=True)
                 self.room.reset()
-                # A homing swing through the whole range, up to ten seconds. Interrupting it leaves the head anywhere.
-                self.s.call("reset_gimbal", reset_zoom=False)
-                self.neck.end = np.zeros(2)
-                time.sleep(2)
-                self.settle(12, 40)
 
     def begin_small(self):
         """People fill the view. They are the point, so start with them and learn the room when it shows."""
@@ -271,14 +264,53 @@ class Alive:
             if kind != "panel":
                 continue
             name, arg = value
+            if self.homing_at and (name, arg) == ("power", "off"):
+                self.leaving = True         # home() finishes first, then tucks in from a known place
+                continue
             if name == "stop" or (name, arg) == ("power", "off"):
                 self.s.call("stop_move_gimbal")
+                if name == "power":
+                    self.leaving = True
+                    self.tuck_in()
                 raise RuntimeError("Stopped before it knew the room")
             if name in {"mic", "voice", "character"}:
                 self.settings[name] = arg
             elif name in MODES:
                 self.held = name == "meeting"
                 self.settings["mode"] = name
+
+    def home(self, now):
+        """The head may be anywhere, chin down most likely. The camera finds its own centre: a swing through
+        the whole range, up to ten seconds. Interrupting it leaves the head anywhere."""
+        self.s.call("reset_gimbal", reset_zoom=False)
+        self.homing_at, self.calm_since = now, None
+        self.neck.end, self.neck.early, self.neck.misses = np.zeros(2), False, [0, 0]
+        self.neck.busy_until, self.neck.order = now, None
+
+    def homing(self, now):
+        """After waking, while the camera centres itself. The eyes stay open, the body waits."""
+        pose, before = self.room.pose.copy(), self.calm_pose
+        self.calm_pose = pose
+        if not self.room.tracked or before is None or np.linalg.norm(pose - before) > .6 or now - self.homing_at < 2:
+            self.calm_since = None
+        self.calm_since = self.calm_since or now
+        if self.brain.frozen:
+            self.s.call("stop_move_gimbal")
+        elif now - self.homing_at < 12 and not (self.room.tracked and now - self.calm_since > 2):
+            return True
+        self.homing_at = None
+        if self.brain.playing == "wakes":       # now the look around
+            person = self.brain.person(now)
+            self.brain.play("wakes", now, person.at if person else self.room.places["home"])
+        return False
+
+    def tuck_in(self):
+        """Off is head down, whatever it was doing."""
+        left = float(DOWN - self.neck.end[1])
+        if left > 5:
+            self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=100, timeout=4000)
+            time.sleep(LATENCY + travel_time(left, 1) + .2)
+            self.neck.end = np.array([self.neck.end[0], DOWN])
 
     def settle(self, timeout=5, needed=5):
         """The frame once the head is really still. A blurred first view matches nothing later."""
@@ -293,13 +325,15 @@ class Alive:
 
     def learn(self, span):
         print("Waking up · clear the space around the head", flush=True)
-        lifted = abs(self.slump[1]) > 2
-        for axis in (1, 0):             # it dozed off looking at the desk
-            if abs(self.slump[axis]) > 2:
-                self.move(-float(self.slump[axis]), axis)
-            self.slump[axis] = 0
-        # The lens was focused on the desk. Until it has refocused, measured 4 to 6 s, a picture matches nothing later.
-        end = time.monotonic() + (6 if lifted else .6)
+        self.home(time.monotonic())
+        time.sleep(2)
+        self.settle(12, 40)
+        self.homing_at = None
+        if self.leaving:
+            self.tuck_in()
+            raise RuntimeError("Stopped before it knew the room")
+        # The lens may have been focused on the desk. It needs 4 to 6 s, some of them spent above.
+        end = time.monotonic() + 3
         while time.monotonic() < end:
             self.heed()
             self.snapshot()
@@ -542,6 +576,7 @@ class Alive:
             elif kind == "panel" and value[0] == "power":
                 if value[1] == "off":
                     self.leaving = True
+                    self.brain.frozen, self.neck.misses = False, [0, 0]     # off means head down, even after Stop
                     self.brain.sleep(now)
             elif kind == "panel" and value[0] == "character":
                 self.cast(value[1], now)
@@ -693,12 +728,19 @@ class Alive:
                 self.ears.link.brief(self.context())
             except Exception:
                 pass                    # it is closing
-        moving = self.neck.moving(now)
+        if self.was_asleep and not self.brain.asleep:
+            self.home(now)
+        self.was_asleep = self.brain.asleep
+        moving = self.neck.moving(now) or bool(self.homing_at)
         faces, arrived = self.see(now, self.neck.expected(now), not moving)
         now = time.monotonic()
         self.notice(now, faces, not moving)
         self.neck.arrived(now)
         self.recorder.add("frame", now, self.frame)
+        if self.homing_at and self.homing(now):
+            self.gesture_cue(now)
+            self.sure_at = now
+            return
         self.moved_base(now, moving)
         target = self.steady(now, moving, self.brain.tick(now, self.on_target, arrived))
         self.gesture_cue(now)
@@ -727,7 +769,8 @@ class Alive:
     on_target = False
     cued, hm_at = None, -99.
     mic_off = False
-    slump = np.zeros(2)            # how far from home the head was left last time
+    homing_at = calm_since = calm_pose = None
+    was_asleep = False
     sure_at, retreated = 0., False
     told_at = 0.
 
@@ -827,11 +870,9 @@ class Alive:
             if self.things:
                 self.things.quit = True
             self.recorder.cancel()  # unsent means unwanted
-            if not self.ready:
-                self.slump = self.slump + self.neck.end
-            elif self.leaving:          # left asleep, chin down. In a call Studio has moved it since
-                self.slump = self.neck.end.copy() if self.gate is None else np.zeros(2)
-            elif self.brain.asleep and self.gate is None:
+            if self.leaving and self.ready and self.gate is None:
+                self.tuck_in()
+            elif self.ready and self.brain.asleep and self.gate is None:
                 self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1] * GAIN, 1, 40)), 1),
                             type="relative", speed=60, timeout=4000)
                 time.sleep(1.2)
@@ -926,7 +967,6 @@ class Stage:
         self.on, self.quit = threading.Event(), threading.Event()
         self.on.set()
         self.settings = {}
-        self.slump = np.array(json.loads(HEAD.read_text()), float) if HEAD.exists() else np.zeros(2)
         self.boot = f"{time.time():.0f}"
 
     def leave(self, *_):
@@ -961,12 +1001,8 @@ def perform(args, studio, stage):
         if stage.quit.is_set():
             return
         app.settings = stage.settings
-        app.slump, stage.slump = stage.slump, np.zeros(2)
-        HEAD.unlink(missing_ok=True)
         try:
             app.run(args.seconds)
         finally:
-            if not studio.tracking:     # otherwise Studio lifts the head again by itself
-                stage.slump = app.slump
-            if stage.slump.any():
-                HEAD.write_text(json.dumps(stage.slump.round(1).tolist()))
+            if app.leaving and app.gate is None:
+                studio.tracking = False     # Studio's own tracking would lift the head again
