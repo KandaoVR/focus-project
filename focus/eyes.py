@@ -19,15 +19,15 @@ HOLDING = "What is the person holding or showing? Answer in a few words."
 ASKED, WIDTH = "gpt-6-luna", 768       # who answers a question, and how wide a picture it gets, about 50 KB
 
 
-def shrink(frame):
+def shrink(frame, width=WIDTH):
     """Small enough for a slow line and a small bill."""
-    if frame.shape[1] > WIDTH:
-        frame = cv2.resize(frame, (WIDTH, round(frame.shape[0] * WIDTH / frame.shape[1])), interpolation=cv2.INTER_AREA)
+    if frame.shape[1] > width:
+        frame = cv2.resize(frame, (width, round(frame.shape[0] * width / frame.shape[1])), interpolation=cv2.INTER_AREA)
     return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
 
 def ask_openai(frame, question, timeout=9):
-    picture = "data:image/jpeg;base64," + base64.b64encode(shrink(frame)).decode()
+    picture = "data:image/jpeg;base64," + base64.b64encode(shrink(frame, WIDTH if frame.shape[1] < 2 * frame.shape[0] else 1200)).decode()
     body = dict(model=ASKED, store=False, max_output_tokens=300, reasoning=dict(effort="low"),
                 instructions="You are the eyes of a small webcam robot. Say only what is really in the picture, in one short sentence. "
                              "Count carefully, half hidden people too. If the question assumes something that is not there, say so. "

@@ -277,6 +277,7 @@ class SleepTests(unittest.TestCase):
         from focus.duplex import Duplex
         line = Duplex.__new__(Duplex)
         line.failed, line.notes, line.next_send, line.put = None, queue.Queue(), 0., lambda **e: None
+        line.waiting = line.pictures = 0
         line.unheard, line.deaf_since = 0, time.monotonic() - 20
         line.send(bytes(320))
         for _ in range(3):
@@ -536,6 +537,45 @@ class ScanTake(_Simulated):
         for i, x in enumerate((-20., 0., 20.)):
             app.people.tracks.append(Person(i, np.array([x, 0.]), self.now, np.zeros(4), self.now))
         self.assertEqual(app.scene().count("a person"), 3)
+
+    def test_turns_to_somebody_and_counts_left_and_right(self):
+        app, _ = self.app()
+        from focus.people import Person
+        app.people.tracks = [Person(3, np.array([-20., -5]), self.now, np.zeros(4), self.now), Person(4, np.array([25., -5]), self.now, np.zeros(4), self.now)]
+        went = []
+        app.gaze = lambda at, *a: went.append(tuple(np.round(at)))
+        app.sharp = np.zeros((360, 640, 3), np.uint8)
+        for word in ("person #3", "person right", "the person on the left", "left and down"):
+            text, frame = app.carry_out("look", dict(target=word))
+            self.assertEqual(frame.shape, (360, 640, 3))        # never blind
+        self.assertEqual(went, [(-20, -5), (25, -5), (-20, -5), (-30, 15)])
+        text, _ = app.carry_out("turn", dict(pan=40, tilt=90))
+        self.assertIn("out of reach", text)
+        self.assertEqual(went.pop(), (40, -45))
+        chart = app.chart(np.array([-20., -5.]), app.room.focal)
+        self.assertIn("person #3 at x 0.50 y 0.50", chart)      # what the map says is where the picture shows it
+        self.assertIn("person #4 at pan +25 tilt +5", chart)
+        self.assertIsNone(app.turn_to("picture #4"))
+        self.assertIsNone(app.turn_to("left lamp"))
+        app.carry_out("see", {})
+        app.carry_out("aim", dict(x=.5, y=.5))
+        app.carry_out("aim", dict(x=1, y=.5))
+        self.assertLess(np.abs(went[4]).max(), 2)
+        self.assertGreater(went[5][0], 25)
+        self.assertEqual(app.carry_out("look", dict(target="around"))[1].shape, (360, 1280, 3))
+        self.assertIn("no single picture", app.carry_out("aim", dict(x=.1, y=.1))[0])
+
+    def test_pictures_go_back_to_the_model_up_to_a_limit(self):
+        from focus.duplex import PICTURES, Duplex
+        line, sent = Duplex.__new__(Duplex), []
+        line.act = lambda name, args: ("There.", np.zeros((720, 1280, 3), np.uint8))
+        line.put = lambda **e: sent.append(e)
+        line.lock, line.waiting, line.pictures, line.failed = threading.Lock(), 0, 0, None
+        for _ in range(PICTURES + 1):
+            line.waiting += 1
+            line.run(dict(name="see", arguments="{}", call_id="1"))
+        outs = [e["item"]["output"] for e in sent if "item" in e]
+        self.assertEqual([isinstance(o, list) for o in outs], [True] * PICTURES + [False])
 
     def test_waking_centres_the_head_first(self):
         app, _ = self.app()

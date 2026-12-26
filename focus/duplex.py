@@ -1,7 +1,7 @@
 """Always-on conversation. The model hears the room while a session is open and decides when to talk.
 
 Ears opens this when the local gate hears something and closes it after a quiet minute,
-because it is billed by the minute. No people's names are sent. Pictures only go out from eyes.py, when somebody asks.
+because it is billed by the minute. No people's names are sent. A picture goes out only as the answer to a tool call, when somebody asked for something.
 """
 import base64
 import json
@@ -12,8 +12,10 @@ import time
 
 import numpy as np
 
+from .eyes import shrink
 from .sounds import CHARACTERS
 
+PICTURES = 5       # at most for one question. Each is about 30 to 50 KB
 LIVE = "wss://api.openai.com/v1/live/sessions"
 MODEL, BACKEND, EFFORT = "gpt-live-1.2", "gpt-6-luna", "low"
 RATE = 24000
@@ -35,7 +37,7 @@ Things carry numbers such as #4 to tell them apart. Never say a number aloud, sa
 A note about your body never replaces an answer you owe.
 You sometimes get notes about what your body just did: remark on it in a few playful words.
 Be truthful about what you see. Facts arrive as silent context. If something is not in them, you cannot see it. Say so or ask.
-You only know which objects are where. How many people there are, who is doing what, and anything else you see: ask the backend to look, never guess and never just say you cannot tell.
+You only know which objects are where. How many people there are: always ask the backend to count, the faces in the facts are not a head count. Who is doing what, and anything else you see: ask the backend to look, never guess and never just say you cannot tell.
 If they criticise you, take it with good humour. Never mean, never creepy. You do not record or remember video.
 Speak the language they speak, English or Chinese.
 
@@ -54,21 +56,34 @@ A guess about something current deserves a search first.
 Do not delegate when it is only conversation.
 Say your short answer straight away, do not announce that you are checking."""
 
-BODY = """You control the body of a small desk webcam, and you can search the web. Call the one tool that does what the person asked, at once.
-If it reports that it failed, try once more in another way.
+BODY = """You control the body of a small desk webcam, and you can search the web. Do what the person asked with as few calls as it takes, at once.
+You have eyes: look, aim, see and zoom_out return the camera's picture from after the move. Work in a loop: act, study the picture, decide.
+Stop as soon as the picture answers the question. Most need one picture, few need more than two, and there is a limit.
+If what you need is cut off, hidden, too small or out of view, do not give up and do not ask them: aim at it, zoom, or look around, then check again.
+With each picture comes your map of the room, kept by your own motion tracking: where the head points, what is in this picture and at which spot,
+and what is out of view and where. pan is degrees right of home, minus is left. tilt is degrees up, minus is down. The map remembers what you no longer see.
+Plan with the map, move, then check with the picture. If they disagree the picture is right: things and people move, and labels can be wrong.
+turn goes to a pan and tilt: use it to go back to something on the map, or to search a part of the room you have not seen yet.
+aim takes a spot in the last picture, x 0 left to 1 right, y 0 top to 1 bottom. Use it for anything you can see but that has no number.
+Not in this picture does not mean not in the room: before you say something is not there, look "around" once.
+That picture is coarse. For a thing rather than a person, turn to pan -25 and then 25 instead and study each one.
+If a move did not show what you expected, say to yourself why and try another way once. Never repeat the same call.
+Judge by the picture, not by the notes or by what you said before. Count people carefully, also cut off, turned away or half hidden ones.
+Never guess who somebody is, and never tell anything private about them.
 Which game, film, song or product it could be, what is popular, what is new: that is a web search, not a look. The camera cannot know it.
 Guess which game they play: search for the most talked about games on that console now, then name one as your guess.
 You hear speech, so a request arrives in pieces, with mistakes and corrections. Read the pieces together with the notes below.
 "Turn", "turn over there", "go on", "closer", "zoom in", "look at it" name no object: they mean the thing the talk is about. Call look with its number.
 Only turn left, right or around when they say that direction and there is nothing they want you to look at.
 Things have numbers such as "picture #4". Choose by what it shows and where it is, and call look with "picture #4".
-To answer what a thing looks like, look at it. see only knows what is in front of the camera right now.
+see is a fresh picture without moving. Use it for any question about what is in front of you now.
 For anything else current or factual, search the web once. Search for the topic only, never for details about the person or their room.
 If they corrected a detail, redo the request that was open with the correction. Asked for a guess, give one concrete guess.
 "Check this out" or "look at this" means look with target "this". Use English object names.
-A question about what they hold or show means look with target "this". Any other question about how things look, or how many people there are, means see.
+A question about what they hold or show means look with target "this". How many people there are, or who is here: see first. If anybody could be out of view, look "around", one picture of both sides.
+To turn to somebody, call look with "person #3" from the notes, or "person left", "person right".
 After a search, answer in one short sentence with the answer itself, no links.
-Afterwards report what the tool saw in under fifteen words. Never claim more than the tool said. Never say the numbers aloud."""
+Afterwards report what you saw in under fifteen words. Never claim more than the picture shows. Never say the numbers aloud."""
 
 
 def body(notes):
@@ -83,9 +98,16 @@ def tool(name, description, /, **properties):
 def tools(gestures):
     return [
         dict(type="web_search"),
-        tool("look", "Turn to something and zoom in: an object with its number such as 'picture #4', a remembered place, 'me' for the person, 'this' for what "
+        tool("look", "Turn to something, and zoom in on objects. Returns the picture from there. Target: an object with its number such as 'picture #4', somebody such as 'person #3' or 'person left', a remembered place, 'me' for the person, 'this' for what "
              "they are holding up, or left, right, up (also for the sky or the ceiling), down, around.", target=dict(type="string")),
-        tool("see", "Look at the current picture and answer a question about it.", question=dict(type="string", description="In English, about the picture")),
+        dict(type="function", name="see", description="Get a fresh picture from your camera without moving.", strict=False, parameters=dict(type="object", properties={})),
+        dict(type="function", name="turn", description="Point the head at a pan and tilt of the room map. Returns the picture from there.", strict=False,
+             parameters=dict(type="object", required=["pan", "tilt"], properties=dict(
+                 pan=dict(type="number", description="degrees, right is plus"), tilt=dict(type="number", description="degrees, up is plus")))),
+        dict(type="function", name="aim", description="Centre a spot of the last picture, and zoom in on it if you need detail. Returns the new picture.", strict=False,
+             parameters=dict(type="object", required=["x", "y"], properties=dict(
+                 x=dict(type="number", description="0 left edge, 1 right edge"), y=dict(type="number", description="0 top edge, 1 bottom edge"),
+                 zoom=dict(type="boolean", description="also zoom in, to read or recognise something small")))),
         tool("gesture", "Play a body gesture or trick.", name=dict(type="string", enum=list(gestures))),
         tool("remember", "Remember where the head points now under this name.", name=dict(type="string")),
         tool("zoom_out", "Zoom back out."),
@@ -112,6 +134,7 @@ class Duplex:
         self.asked = -99.                  # last time something called for an answer
         self.span = self.active, self.active
         self.lock = threading.Lock()
+        self.pictures = 0                  # sent for the question at hand
         self.waiting = 0                   # tool calls still running
         self.next_send = 0.
         self.unheard, self.deaf_since = 0, time.monotonic()    # utterances sent with no transcript coming back
@@ -165,6 +188,8 @@ class Duplex:
         self.active = self.asked = time.monotonic()    # the transcript trails, an answer may beat it
         self.span = start, end
         self.unheard += 1
+        if not self.waiting:
+            self.pictures = 0
 
     def flush(self, now):
         """File what was said once the words stop coming. They trail the sound by a second or more."""
@@ -203,6 +228,15 @@ class Duplex:
             result = self.act(item["name"], json.loads(item["arguments"] or "{}"))
         except Exception as error:
             result = f"That did not work ({type(error).__name__})."
+        if not isinstance(result, str):
+            text, frame = result
+            self.pictures += 1
+            if frame is None or self.pictures > PICTURES:
+                result = text + " No more pictures for this question. Answer from the ones you have."
+            else:
+                small = shrink(frame, 768 if frame.shape[1] < 2 * frame.shape[0] else 1200)
+                result = [dict(type="input_text", text=text),
+                          dict(type="input_image", image_url="data:image/jpeg;base64," + base64.b64encode(small).decode())]
         try:
             self.put(type="response.item.create", item=dict(
                 type="function_call_output", call_id=item["call_id"], output=result))

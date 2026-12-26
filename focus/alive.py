@@ -7,6 +7,7 @@ from collections import deque
 import base64
 import os
 import queue
+import re
 import signal
 import threading
 import time
@@ -21,10 +22,10 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
-from .neck import GAIN, LATENCY, Neck, travel_time
+from .neck import GAIN, LATENCY, TOP, Neck, travel_time
 from .panorama import Panorama
 from .people import People
-from .slam import Map, bearing
+from .slam import Map, bearing, project
 from .sounds import CHARACTERS, GESTURES, Sounds
 from .studio import MEETING, Studio, check
 from .talk import Ears, Mouth, command
@@ -423,15 +424,18 @@ class Alive:
             return " and ".join(w for w in ("left" if pan < -8 else "right" if pan > 8 else "",
                                             "up" if tilt < -8 else "down" if tilt > 8 else "") if w) or "ahead"
         seen = ", ".join(f"{t.name} #{t.id} ({side(t.at)}{': ' + t.about if t.about else ''})" for t in (self.things.known if self.things else [])[:14])
-        people = [f"a person {side(p.at)}, {'looking at you' if p.looking else 'busy with something else'}"
-                  for p in self.people.visible(time.monotonic())]
+        now = time.monotonic()
+        # Everybody from the last 20 s, not only who is in view this instant. Somebody turning round has not left.
+        people = [f"a person #{p.id} ({side(p.at)}, {'looking at you' if p.looking else 'busy with something else'}"
+                  f"{'' if now - p.seen < 2 else f', last seen {now - p.seen:.0f} s ago'})" for p in list(self.people.tracks)]
         return (f"[Facts. Things you can see in the room: {seen or 'nothing you can name yet'}. "
-                f"Faces you notice right now: {'; '.join(people) or 'none'}. You miss faces that are turned away or half hidden, so there may be more people.] ")
+                f"Faces you noticed lately: {'; '.join(people) or 'none'}. Faces turned away are missing here, so this is never a head count.] ")
 
     def context(self):
         """For the part that decides what the body does: the room, the talk so far, and what it just did."""
         talk = "\n".join(f"{'They' if role == 'user' else 'You'}: {text}" for at, role, text in list(self.history)[-8:] if time.monotonic() - at < 300)
-        return (f"Notes. {self.scene()}\nThe conversation so far:\n{talk or '(just started)'}\n"
+        chart = self.chart(np.round(self.room.pose / 5) * 5, self.room.focal * (1 + ZOOM * max(self.lens, 0)))
+        return (f"Notes. {self.scene()}\n{chart}\nThe conversation so far:\n{talk or '(just started)'}\n"
                 f"What you did last:\n{chr(10).join(self.did) or '(nothing yet)'}")
 
     def missing(self, target):
@@ -447,43 +451,145 @@ class Alive:
         """One tool call, remembered."""
         result = self.carry_out(name, args)
         what = " ".join([name, *map(str, args.values())])[:80]
-        self.did.append(f"{what} -> {result}")
+        self.did.append(f"{what} -> {result if isinstance(result, str) else result[0]}"[:300])
         self.events.put(("tool", self.did[-1], time.monotonic(), 0))
         return result
 
+    # What the reasoning model can do. Whatever moves the head returns the picture it sees there, so it never moves blind.
+
+    def picture(self, text):
+        """The answer to a tool call with a fresh picture, and what it needs to steer by it."""
+        self.shot = self.room.pose.copy(), self.room.focal * (1 + ZOOM * max(self.lens, 0))
+        return f"{text} {self.chart(*self.shot)}", self.sharp
+
+    def chart(self, pose, focal):
+        """The map in words: where the head points, what is in the picture and where, what is out of view and where."""
+        inside, outside, now = [], [], time.monotonic()
+        everything = [(f"{t.name} #{t.id}", t.at, "") for t in (self.things.known if self.things else [])[:14]]
+        everything += [(f"person #{p.id}", p.at, "" if now - p.seen < 2 else f", {now - p.seen:.0f} s ago") for p in list(self.people.tracks)]
+        for name, at, note in everything:
+            yaw, pitch = np.radians(at)
+            ray = np.array([[np.sin(yaw) * np.cos(pitch), np.sin(pitch), np.cos(yaw) * np.cos(pitch)]])
+            x, y = project(ray, pose, focal)[0] / (640, 360)
+            if abs(at[0] - pose[0]) < 60 and 0 <= x <= 1 and 0 <= y <= 1:
+                inside.append(f"{name} at x {x:.2f} y {y:.2f}{note}")
+            else:
+                outside.append(f"{name} at pan {at[0]:+.0f} tilt {-at[1]:+.0f}{note}")
+        reach, down = self.neck.reach
+        box = self.panorama.box
+        return (f"[Map. Head at pan {pose[0]:+.0f} tilt {-pose[1]:+.0f}, {'zoomed in' if self.lens > 0 else 'wide'}"
+                f"{'' if self.room.tracked else ', estimated, this view is not on the map'}. "
+                f"Reach: pan {-reach:.0f} to {reach:.0f}, tilt {-down:.0f} to {TOP:.0f}. "
+                f"{'' if box is None else f'Seen so far: pan {box[0]:.0f} to {box[2]:.0f}, tilt {-box[3]:.0f} to {-box[1]:.0f}. '}"
+                f"In this picture: {'; '.join(inside) or 'nothing on the map'}. Out of view: {'; '.join(outside) or 'nothing known'}.]")
+
+    def gaze(self, at, seconds=9, timeout=3.5):
+        """Point the head from a side thread and wait until it is there."""
+        at = self.neck.within(at)
+        self.events.put(("gaze", (at, seconds), time.monotonic(), 0))
+        self.arrive(at, timeout)
+
+    def arrive(self, at=None, timeout=3.5):
+        began = time.monotonic()
+        calm = 0
+        while time.monotonic() - began < timeout and calm < 3:
+            time.sleep(.1)
+            now = time.monotonic()
+            there = at is None or np.linalg.norm(self.room.pose - at) < 5
+            calm = calm + 1 if now - began > .5 and there and not self.neck.moving(now) and not self.zoomed(now) else 0
+        time.sleep(.15)                 # the picture trails the head
+
+    def zoom_lands(self, timeout=5):
+        began = time.monotonic()
+        while time.monotonic() - began < timeout:
+            if self.lens > 0 and self.lens_sure and self.lens_at > began and time.monotonic() - self.lens_at > LENS + .25:
+                return True
+            time.sleep(.05)
+        return False
+
+    def look_around(self):
+        """Left and right in one picture, about 120 degrees for the price of one."""
+        faces = [p.at[1] for p in list(self.people.tracks)]
+        tilt, views = float(np.median(faces)) if faces else float(self.room.pose[1]), []
+        for pan in (-25, 25):
+            self.gaze((pan, tilt))
+            views.append(self.sharp)
+        text, _ = self.picture("Two views side by side: turned 25 degrees left, then 25 right. They overlap, so somebody can be in both. Do not aim by this picture.")
+        self.shot = None
+        return text, np.hstack(views)
+
+    def turn_to(self, word):
+        """'person #3', 'the person on the left', 'left and down', 'him'. None when it is about something else."""
+        tokens = re.findall(r"[a-z]+|\d+", word)
+        someone = {"person", "people", "somebody", "someone", "him", "her", "them", "man", "woman", "boy", "girl", "kid", "child"} & set(tokens)
+        steps = [dict(left=(-1, 0), right=(1, 0), up=(0, -1), down=(0, 1)).get({"lower": "down", "bottom": "down", "upper": "up", "top": "up"}.get(t, t))
+                 for t in tokens]
+        way = np.sum([s for s in steps if s] or [(0, 0)], axis=0)
+        if not someone and (not way.any() or set(tokens) - {"left", "right", "up", "down", "lower", "bottom", "upper", "top", "and", "to", "the", "side", "corner"}):
+            return None
+        pose, tracks = self.room.pose.copy(), list(self.people.tracks)
+        number = next((int(t) for t in tokens if t.isdigit()), None)
+        if way[0]:
+            tracks = [p for p in tracks if (p.at[0] - pose[0]) * way[0] > 3]
+        elif number is None:            # "him" is not the one it is looking at already
+            tracks = [p for p in tracks if abs(p.at[0] - pose[0]) > 10] or tracks
+        found = next((p for p in tracks if p.id == number), None) or max(tracks, key=lambda p: p.seen, default=None) if someone else None
+        if found is None and not way.any():
+            return self.picture("Nobody was noticed there. Look around to find them.")
+        self.gaze(found.at if found else pose + way * (30, 30 if way[1] < 0 else 15))
+        return self.picture(f"Turned to person #{found.id}." if found else "Turned.")
+
+    def aim_at(self, args):
+        """A spot in the last picture, 0 to 1 from its top left corner."""
+        if self.shot is None:
+            return self.picture("There was no single picture to aim by. Here is one.")
+        x, y = (float(np.clip(float(args.get(k, .5)), 0, 1)) for k in ("x", "y"))
+        at = self.neck.within(bearing((x * 640, y * 360), *self.shot))
+        if args.get("zoom") is True:
+            self.events.put(("closer", at, time.monotonic(), 0))
+            return self.picture("Centred it and zoomed in." if self.zoom_lands() else "The zoom did not land.")
+        self.gaze(at)
+        return self.picture("Centred it.")
+
     def carry_out(self, name, args):
-        """A tool call from the live conversation, on its thread. Queue the move, return the truth."""
+        """A tool call from the live conversation, on its thread. Queue the move, wait for it, return the truth and mostly a picture."""
         value = str(next(iter(args.values()), ""))[:40].lower()
         def do(*order):
             self.events.put(("panel", order, time.monotonic(), 0))
+        if name in {"look", "aim", "turn"} and (self.brain.frozen or self.gate):
+            return "You were told to stop, so you cannot move until they say go on. Say so."
         if name == "look":
             word = value.strip()
             word = {"sky": "up", "the sky": "up", "ceiling": "up", "the ceiling": "up"}.get(word, word)
-            if word in {"left", "right", "up", "down"}:
-                do(word, None)
-                if word != "up":
-                    return f"Turning {word}."
-                time.sleep(2.2)         # it is there by then
-                saw = self.eyes.asked(self.sharp, "What is in this picture, looking up? Answer in a few words.") if self.eyes else ""
-                return f"You looked up as far as you can. Up there: {saw or 'you cannot tell what it is'}"
             if word in {"around", "room"}:
-                do("look_around", None)
-                return "Looking around."
+                return self.look_around()
             if word in {"me", "person", "user", "you"}:
                 do("look_me", None)
-                return "Looking at them."
+                self.arrive()
+                return self.picture("Looking at them.")
             if word in {"this", "that", "it"}:
                 do("closer", None)
-                saw = self.close_up(HOLDING, asked=True)
-                return f"Zoomed in. They are holding or showing you: {saw}" if saw else "Zoomed in, but you cannot tell what it is. Ask them."
+                return self.picture("Zoomed in on what they hold up." if self.zoom_lands() else "The zoom did not land.")
             if any(k in word or word in k for k in self.room.places):
                 do("look_place", word)
-                return f"Looking at {word}."
-            return self.reach_for(word)
+                self.arrive()
+                return self.picture(f"Looking at {word}.")
+            if turned := self.turn_to(word):
+                return turned
+            thing = self.things.find(word, self.room.pose) if self.things else None
+            if thing is None:
+                return self.picture(f"{word} is not on the map, so the head did not move. That does not mean it is not here. If it is in this picture, aim at it. Else look around for it.")
+            self.events.put(("inspect", thing, time.monotonic(), 0))
+            return self.picture(f"Zoomed in on the {thing.name}." if self.zoom_lands() else "The zoom did not land.")
+        if name == "turn":
+            wish = np.array([float(args.get("pan", 0)), -float(args.get("tilt", 0))])
+            at = self.neck.within(wish)
+            self.gaze(at)
+            return self.picture("Turned." if np.allclose(at, wish) else "That is out of reach, turned as far as the head goes.")
+        if name == "aim":
+            return self.aim_at(args)
         if name == "see":
-            question = str(args.get("question", ""))[:200]
-            saw = self.eyes.asked(self.sharp, question) if self.eyes else ""
-            return f"You see: {saw}" if saw else "You could not make it out. Say so."
+            return self.picture("Now.")
         if name == "gesture" and value in MOVES:
             do(value, None)
             return f"Doing {value}."
@@ -496,7 +602,7 @@ class Alive:
             time.sleep(.3)
             while self.zoomed(time.monotonic()) and time.monotonic() < end:
                 time.sleep(.05)
-            return "The camera did not zoom out yet. Say so." if self.zoomed(time.monotonic()) else "Zoomed out, confirmed by the camera."
+            return "The camera did not zoom out yet. Say so." if self.zoomed(time.monotonic()) else self.picture("Zoomed out, confirmed by the camera.")
         if name == "sleep":
             do(name, None)
             return "Done."
@@ -510,12 +616,9 @@ class Alive:
 
     def close_up(self, question, timeout=5, asked=False):
         """Wait until the zoom has landed, then look properly. Runs on a side thread."""
-        began = time.monotonic()
-        while time.monotonic() - began < timeout:
-            if self.lens > 0 and self.lens_sure and self.lens_at > began and time.monotonic() - self.lens_at > LENS + .25:
-                return (self.eyes.asked if asked else self.eyes.ask)(self.sharp, question) if self.eyes else ""
-            time.sleep(.05)
-        return ""
+        if not self.zoom_lands(timeout) or not self.eyes:
+            return ""
+        return (self.eyes.asked if asked else self.eyes.ask)(self.sharp, question)
 
     def remark(self, name, note="you got curious by yourself and zoomed in on the {name}", question=None):
         """Look first, then talk about what is really there."""
@@ -529,7 +632,8 @@ class Alive:
         b = self.brain
         still = still and self.room.tracked and not self.zoomed(now) and not b.playing
         where = self.shake.feed(self.frame, [f[:4] for f in faces], still) if b.style != "focus" and not b.reel else None
-        if where is None or b.talking or b.frozen or b.asleep or now < self.next_shake:
+        if where is None or b.talking or b.frozen or b.asleep or now < self.next_shake \
+                or now - self.user_at < 6 or getattr(self.ears and self.ears.link, "waiting", 0):   # it is busy with your question
             return
         self.next_shake = now + 20
         b.note(now, "something is waving, has a look")
@@ -557,6 +661,15 @@ class Alive:
                 return
             if kind == "feedback":
                 self.feedback(*value, now)
+                continue
+            if kind == "gaze":
+                if not self.gate and not self.brain.frozen:
+                    self.brain.look(value[0], now, value[1])
+                continue
+            if kind == "closer":
+                if not self.gate and not self.brain.frozen:
+                    person = self.brain.person(now)
+                    self.brain.closer(value, now, person.at if person else self.room.pose)
                 continue
             if kind == "inspect":
                 if not self.gate and not self.brain.frozen:
@@ -780,6 +893,7 @@ class Alive:
                         for p in self.people.visible(now)], fps=round(self.fps, 1),
                 mic=round(self.ears.level) if self.ears else None))
 
+    shot = None                    # where the last picture for the model was taken, and its focal length
     on_target = False
     cued, hm_at = None, -99.
     mic_off = False
