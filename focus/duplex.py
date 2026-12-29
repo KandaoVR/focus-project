@@ -13,7 +13,7 @@ import time
 import numpy as np
 
 from .eyes import shrink
-from .sounds import CHARACTERS
+from .sounds import CHARACTERS, speaker
 
 PICTURES = 5       # at most for one question. Each is about 30 to 50 KB
 LIVE = "wss://api.openai.com/v1/live/sessions"
@@ -304,7 +304,6 @@ class Duplex:
         self.sound.put(None)
 
     def play(self):
-        import sounddevice as sd
         stream, last, generation = None, 0., self.mouth.generation
         try:
             while True:
@@ -330,7 +329,7 @@ class Duplex:
                     data = b""
                 if now - last < .5 and data:
                     if stream is None:
-                        stream = sd.RawOutputStream(RATE, channels=1, dtype="int16", latency="low")
+                        stream = speaker("RawOutputStream", RATE, channels=1, dtype="int16", latency="low")
                         stream.start()
                     self.mouth.playing_until = now + len(data)/2/RATE + .45   # and the echo of the room
                     stream.write(self.mouth.voiced(data))

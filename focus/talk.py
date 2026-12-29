@@ -16,6 +16,8 @@ from collections import deque
 
 import numpy as np
 
+from .sounds import refresh_audio, speaker
+
 RATE = 16000
 BLOCK = 1600  # 100 ms
 SONIOX = "wss://stt-rt.soniox.com/transcribe-websocket"
@@ -109,13 +111,18 @@ class Ears(threading.Thread):
 
     def run(self):
         import sounddevice as sd
-        device = self.microphone() if self.device is None else self.device
-        backoff, began = 1, 0.
+        backoff, began, found, stale = 1, 0., False, False
         while not self.quit.is_set():
             if not self.enabled.wait(.2):
                 self.state = "off"
                 continue
             try:
+                if stale:
+                    stale = not refresh_audio()
+                device = self.microphone() if self.device is None else self.device
+                if device is None and found:    # still waking up. Do not settle for another microphone
+                    raise sd.PortAudioError("the Focus microphone is gone")
+                found = device is not None
                 def callback(data, frames, when, status):
                     if not self.enabled.is_set():
                         return          # muted while a connection was still opening
@@ -130,6 +137,7 @@ class Ears(threading.Thread):
                     self.session()
                 backoff = 1
             except Exception as error:  # a network drop must not take the body down
+                stale = stale or isinstance(error, sd.PortAudioError)
                 self.state = f"retrying ({type(error).__name__})"
                 self.events.put(("error", f"ears: {type(error).__name__} {error}"[:90], time.monotonic(), 0))
                 if time.monotonic() - began > 20:
@@ -457,8 +465,7 @@ class Mouth(threading.Thread):
                     continue
                 if event["type"] == "response.output_audio.delta":
                     if stream is None:
-                        import sounddevice as sd
-                        stream = sd.RawOutputStream(24000, channels=1, dtype="int16")
+                        stream = speaker("RawOutputStream", 24000, channels=1, dtype="int16")
                         stream.start()
                         self.playing_until = time.monotonic() + .3
                     data = base64.b64decode(event["delta"])

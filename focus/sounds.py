@@ -4,10 +4,35 @@ Everything here is synthesised on this Mac. The words of the wordless ones are o
 """
 import threading
 import time
+import weakref
 
 import numpy as np
 
 from .synth import RATE, bell, clock, fade, servo, step
+
+_audio, _speakers = threading.Lock(), weakref.WeakSet()
+
+
+def speaker(kind, *args, **options):
+    """Every output stream is opened here, so refresh_audio knows what is still playing."""
+    import sounddevice as sd
+    with _audio:
+        stream = getattr(sd, kind)(*args, **options)
+        _speakers.add(stream)
+    return stream
+
+
+def refresh_audio():
+    """PortAudio lists the devices once, and after a sleep or a replug those ids are dead. Only a restart of it
+    finds them again. That frees every open stream, so never while a speaker thread still holds one."""
+    import sounddevice as sd
+    with _audio:
+        if any(not s.closed for s in _speakers):
+            return False
+        sd._terminate()
+        sd._initialize()
+        return True
+
 
 CHARACTERS = ("marin", "focus", "duck")
 SCALE = [554.4, 659.3, 740, 830.6, 987.8, 1108.7, 1318.5, 1480]     # the notes of the film
@@ -165,8 +190,7 @@ class Sounds:
 
     def run(self):
         try:
-            import sounddevice as sd
-            with sd.OutputStream(RATE, 960, channels=1, dtype="float32", latency="low") as stream:
+            with speaker("OutputStream", RATE, 960, channels=1, dtype="float32", latency="low") as stream:
                 quiet = 0
                 while True:
                     with self.lock:

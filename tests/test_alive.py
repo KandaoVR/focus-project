@@ -4,7 +4,9 @@ import random
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -272,6 +274,38 @@ class SleepTests(unittest.TestCase):
         ears.session()
         self.assertEqual(len(asked), 2)
         self.assertEqual([events.get_nowait()[0] for _ in range(events.qsize())].count("wake"), 1)
+
+    def test_the_microphone_is_found_again_after_a_sleep(self):
+        """Its id is dead until PortAudio restarts, it shows up late, and nothing may be playing meanwhile."""
+        from focus import sounds
+        from focus.talk import Ears
+
+        class PortAudioError(Exception):
+            pass
+        log, playing = [], Mock(closed=False)
+        lists = [["Focus"], ["MacBook"], ["MacBook", "Focus"]]     # at launch, just awake, a moment later
+
+        def microphone(rate, block, device, *rest, **options):
+            log.append(("open", device))
+            if device != 1:
+                raise PortAudioError
+            return nullcontext()
+        fake = SimpleNamespace(PortAudioError=PortAudioError, RawInputStream=microphone,
+            query_devices=lambda: [dict(name=n, max_input_channels=1) for n in lists[0]],
+            RawOutputStream=lambda: playing,
+            _terminate=lambda: log.append("restart"), _initialize=lambda: lists.pop(0))
+        ears = Ears(queue.Queue())
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            playing.closed = len(waits) >= 2
+        with patch.dict("sys.modules", sounddevice=fake), patch.object(sounds, "_speakers", set()), \
+                patch.object(ears.quit, "wait", wait):
+            sounds.speaker("RawOutputStream")
+            ears.session = ears.quit.set
+            ears.run()
+        self.assertEqual(log, [("open", 0), ("open", 0), "restart", "restart", ("open", 1)])
 
     def test_a_line_that_stopped_listening_is_given_up(self):
         from focus.duplex import Duplex
