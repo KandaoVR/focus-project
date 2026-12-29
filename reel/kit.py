@@ -1,5 +1,6 @@
 """Shared by the films: solids, a flat material and the render loop. Needs bpy."""
 from math import pi
+import sys
 import time
 
 import bpy
@@ -88,15 +89,24 @@ def flat(name, color):
 
 def metal_gpu(scene):
     prefs = bpy.context.preferences.addons['cycles'].preferences
-    try:
-        prefs.compute_device_type = 'METAL'
-        prefs.get_devices()
-        for device in prefs.devices:
-            device.use = True
-        scene.cycles.device = 'GPU'
-        scene.cycles.denoising_use_gpu = True
-    except TypeError:
-        print("No Metal device, rendering on the CPU")
+    candidates = ['METAL'] if sys.platform == 'darwin' else ['OPTIX', 'CUDA']
+    for backend in candidates:
+        try:
+            prefs.compute_device_type = backend
+            prefs.get_devices()
+            devices = [device for device in prefs.devices if device.type != 'CPU']
+            if not devices:
+                continue
+            for device in prefs.devices:
+                device.use = device.type != 'CPU'
+            scene.cycles.device = 'GPU'
+            scene.cycles.denoising_use_gpu = True
+            print(f"Rendering on {backend}: {', '.join(device.name for device in devices)}")
+            return
+        except (TypeError, ValueError, RuntimeError) as error:
+            print(f"{backend} unavailable: {error}")
+    scene.cycles.device = 'CPU'
+    print("No supported GPU device; rendering on the CPU")
 
 
 def render(scene, out, frames, draft):

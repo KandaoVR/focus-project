@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 from typing import Any
 
 
-SERVER = Path(__file__).with_name("focusstudio-mcp-server.exe")
+SERVER = Path(__file__).resolve().parent / "FocusStudio" / "focusstudio-mcp-server.exe"
 
 
 class McpClient:

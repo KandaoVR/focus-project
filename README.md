@@ -100,9 +100,13 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Development
 
-`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh ad.py --draft --out renders/work/draft 40 150 230` renders quick Blender stills once `python3 reel/assets.py` has fetched the scans, and [docs/filming.md](docs/filming.md) covers the films.
+`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. On Windows, use `reel\run.bat build.py --draft --out renders\work\draft 1 88 110 200`; on macOS/Linux use `./reel/run.sh build.py --draft --out renders/work/draft 1 88 110 200`. Both render quick Blender stills. [docs/filming.md](docs/filming.md) covers the films.
 
 ## Windows reference
+
+`focus.bat` (or `python -m focus alive`) uses Focus Studio snapshots by default. Keep Studio preview enabled for snapshots and zoom controls.
+
+Set `$env:FOCUS_CAPTURE = 'direct'` in PowerShell to opt into direct USB capture. Direct mode turns off Studio preview while it owns the stream, and the demo uses a fixed view without requesting zoom or close-ups. FFmpeg on PATH detects the DirectShow index for `Kandao Focus Camera`; set `FOCUS_CAMERA_INDEX` to skip detection.
 
 `gimbal_controller_win.py` demonstrates gimbal controls using Tkinter and a local MCP server. It expects `focusstudio-mcp-server.exe` alongside the script.
 
