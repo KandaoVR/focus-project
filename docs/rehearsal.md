@@ -81,7 +81,7 @@ Measured on the real head, with the room and its reflection as the encoder.
 
 A new command replaces the one in flight at once, and counts from where the head is then. So beats can be chained by sending the next command about 0.33 s before the last one ends. Six steps of 2° sent 0.16 s apart blend into a slow creep. The two axes never move together. Studio drops a command now and then. `type=absolute` did nothing. [neck.py](../focus/neck.py) holds these numbers.
 
-For a visual study, after creating the Blender scene run `uv run --no-project --python 3.13 --with bpy==5.2.6 python reel/gestures.py`. Open `reel/renders/work/gestures.html` and scrub all five tracks together. The rendered angles follow the commands. Playback timing is illustrative. The study uses the original Blender model and no camera footage.
+For a visual study, run `./reel/run.sh gestures.py`, about a minute and a half. Open `reel/renders/work/gestures.html` and scrub all five tracks together. The rendered angles follow the commands. Playback timing is illustrative. The study uses the same Focus model as the films and no camera footage.
 
 ## Next experiments, in order
 

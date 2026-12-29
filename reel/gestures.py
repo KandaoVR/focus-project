@@ -1,4 +1,7 @@
-"""Render all five command paths at nominal angles. No camera or recorded footage."""
+"""All five command paths at nominal angles, on the accurate model.   ./run.sh gestures.py     -> renders/work/gestures.html
+
+Rendered poses are kept in renders/work/poses. Delete them after changing the model or the light.
+"""
 import base64
 import json
 from math import radians
@@ -6,38 +9,39 @@ from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Vector
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root))
+sys.path[:0] = [str(root), str(root / "reel")]
 from focus.actions import ACTIONS, sequence
+from kit import aim, metal_gpu, setup
+from product import build
 
 out = root / "reel" / "renders" / "work"
 poses = out / "poses"
 poses.mkdir(parents=True, exist_ok=True)
-bpy.ops.wm.open_mainfile(filepath=str(out / "Project Focus.blend"))
-scene = bpy.context.scene
-scene.frame_set(1)
+scene = setup(False, 1, 16)
 scene.render.resolution_x, scene.render.resolution_y = 420, 380
-scene.render.resolution_percentage = 100
-scene.cycles.samples = 4
+scene.render.use_motion_blur = False
 scene.render.image_settings.file_format = 'JPEG'
 scene.render.image_settings.quality = 92
-cam = scene.camera
-cam.animation_data_clear()
-cam.location = (-.125,-1.68,.54)
-cam.rotation_euler = (Vector((-.125,0,.39))-cam.location).to_track_quat('-Z','Y').to_euler()
-for o in cam.children:
-    o.hide_render = True
-yaw, tilt = (bpy.data.objects[n] for n in ("Pan","Tilt"))
-for obj in (yaw, tilt):
-    obj.animation_data_clear()
+scene.world.color = (.02, .03, .035)
+metal_gpu(scene)
+_, yaw, tilt, *_ = build()
+for loc, size, energy in [((.02, .10, .42), (.5, .16), 5), ((.5, -.05, .16), (.1, .4), 2.4), ((-.5, -.25, .16), (.16, .4), 2)]:
+    bpy.ops.object.light_add(type="AREA", location=loc)
+    lamp = bpy.context.object
+    lamp.data.shape, lamp.data.size, lamp.data.size_y, lamp.data.energy = "RECTANGLE", *size, energy
+    aim(lamp, (0, 0, .045))
+bpy.ops.object.camera_add(location=(-.06, -.34, .075))
+cam = scene.camera = bpy.context.object
+cam.data.lens, cam.data.clip_start = 85, .001
+aim(cam, (0, 0, .040))
 
 def render(pan, pitch):
     path = poses/f"{pan}_{pitch}.jpg"
     if not path.exists():
         yaw.rotation_euler.z = radians(pan)
-        tilt.rotation_euler.x = radians(pitch - 4)
+        tilt.rotation_euler.x = radians(pitch)
         scene.render.filepath = str(path)
         bpy.ops.render.render(write_still=True)
     return path.name

@@ -35,7 +35,7 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 
 **Who it sounds like:** pick on the page, or ask ("be a duck", "use your words"). *Marin* talks. *Focus* chimes and hums like in the film, *Duck* quacks. Both follow the rhythm and melody of the sentence, and the words are on the page. They cost the same as Marin, because the sentence is still made by the voice service.
 
-**Make the reel:** [docs/filming.md](docs/filming.md). **Tests:** `uv run python -m tests`, no camera needed.
+**Make the films:** [docs/filming.md](docs/filming.md). **Tests:** `uv run python -m tests`, no camera needed.
 
 # Rehearsal tools
 
@@ -100,7 +100,7 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Development
 
-`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh build.py --draft --out renders/work/draft 1 88 110 200` renders quick Blender stills, and [docs/filming.md](docs/filming.md) covers the films.
+`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh ad.py --draft --out renders/work/draft 40 150 230` renders quick Blender stills once `python3 reel/assets.py` has fetched the scans, and [docs/filming.md](docs/filming.md) covers the films.
 
 ## Windows reference
 
