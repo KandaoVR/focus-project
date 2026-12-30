@@ -1,12 +1,13 @@
 """A single local opt-in owner profile. Never use it for access control."""
 import hashlib
+import os
 import urllib.request
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-LOCAL = Path(__file__).resolve().parent.parent / ".local"
+LOCAL = Path(os.getenv("FOCUS_DATA_DIR", Path(__file__).resolve().parent.parent / ".local"))
 PROFILE = LOCAL / "owner.npy"
 MODELS = {
     "face_detection_yunet_2023mar.onnx": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",

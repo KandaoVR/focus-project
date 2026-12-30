@@ -18,7 +18,7 @@ if os.name == "nt":
     SERVER = str(Path(__file__).resolve().parents[1] / "FocusStudio" / "focusstudio-mcp-server.exe")
 
 
-MEETING = Path(__file__).resolve().parent.parent / ".local" / "meeting"
+MEETING = Path(os.getenv("FOCUS_DATA_DIR", Path(__file__).resolve().parent.parent / ".local")) / "meeting"
 
 
 def check(status, *, direct=False):

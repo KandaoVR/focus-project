@@ -104,6 +104,22 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Windows reference
 
+### Build the desktop EXE
+
+On 64-bit Windows, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uv --version` works in a new terminal. If the checkout already has `.local\uv-tool\bin\uv.exe`, the script uses that copy. From the repository root, run:
+
+```powershell
+.\package.bat
+```
+
+[package.bat](package.bat) creates a dedicated Python 3.13 environment, installs the versions in [uv.lock](uv.lock), and downloads and verifies the face and object detection models. The first build needs internet access. Later builds reuse the cached models and build files in `.local\`. Close any running copy of `Project Focus.exe` before rebuilding.
+
+Double-click **Project Focus.exe** in the repository root to open the desktop panel. The target PC needs Microsoft Edge WebView2 Runtime and Kandao Focus Studio. Place the Studio installation folder beside the EXE as `FocusStudio\`, or set `FOCUS_SERVER` to the full path to `focusstudio-mcp-server.exe`.
+
+Commit the build script, [PyInstaller spec](Project%20Focus.spec), application source and dependency files together. Git already ignores the generated EXE and the local build directory.
+
+### Capture modes
+
 `focus.bat` (or `python -m focus alive`) uses Focus Studio snapshots by default. In snapshot mode the panel opens Studio preview for capture and closes it on shutdown. In direct mode it releases the DirectShow camera on shutdown.
 
 Set `$env:FOCUS_CAPTURE = 'direct'` in PowerShell to opt into direct USB capture. Direct mode turns off Studio preview while it owns the stream, and the demo uses a fixed view without requesting zoom or close-ups. FFmpeg on PATH detects the DirectShow index for `Kandao Focus Camera`; set `FOCUS_CAMERA_INDEX` to skip detection.

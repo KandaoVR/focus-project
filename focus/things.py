@@ -20,6 +20,21 @@ MODEL = "yoloe-11s-seg-pf.pt"
 DIGEST = "292bdf157a9ec7315f34b567cb93467c5043cd1889a1cc18abbfdeb88d7a948d"
 URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/" + MODEL
 
+
+def prepare_model():
+    """Fetch and verify the detector weights without loading the detector."""
+    path = LOCAL / MODEL
+    if not path.exists():
+        LOCAL.mkdir(exist_ok=True, mode=0o700)
+        with urllib.request.urlopen(URL, timeout=45) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != DIGEST:
+            raise ValueError("Model download failed checksum verification")
+        path.write_bytes(data)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:  # a .pt file can run code
+        raise ValueError(f"Unexpected {MODEL} checksum")
+    return path
+
 # The detector knows 4,585 labels, "newlywed" among them. Only these reach Focus.
 # name: other labels that mean the same / words people say
 LABELS = {
@@ -85,15 +100,7 @@ class Things(threading.Thread):
         return [t for t in list(self.all) if t.count >= 2]
 
     def load(self):
-        path = LOCAL / MODEL
-        if not path.exists():
-            with urllib.request.urlopen(URL, timeout=45) as response:
-                data = response.read()
-            if hashlib.sha256(data).hexdigest() != DIGEST:
-                raise ValueError("Model download failed checksum verification")
-            path.write_bytes(data)
-        if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:  # a .pt file can run code
-            raise ValueError(f"Unexpected {MODEL} checksum")
+        path = prepare_model()
         # Set before import: no usage reports, no surprise installs, settings stay in here.
         os.environ |= dict(YOLO_OFFLINE="true", YOLO_AUTOINSTALL="false", YOLO_VERBOSE="false", YOLO_CONFIG_DIR=str(LOCAL))
         from ultralytics import YOLO

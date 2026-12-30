@@ -1275,6 +1275,10 @@ def main(args):
     if not args.no_panel:
         from .panel import serve
         print("Panel ·", serve(stage, args.port), flush=True)
+    run_stage(args, stage)
+
+
+def run_stage(args, stage):
     while not stage.quit.is_set():
         if not stage.on.wait(.3):
             continue
