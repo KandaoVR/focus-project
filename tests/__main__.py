@@ -1,9 +1,9 @@
-"""python -m tests   Every test class in its own process, four at a time."""
+"""python -m tests   Every test in its own process, four at a time."""
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import re
 import subprocess
 import sys
+import unittest
 
 
 def run(name):
@@ -11,8 +11,12 @@ def run(name):
     return name, result.returncode, result.stderr
 
 
-names = [f"tests.{p.stem}.{c}" for p in sorted(Path(__file__).parent.glob("test_*.py"))
-         for c in re.findall(r"^class ([A-Z]\w+)\(", p.read_text(), re.M)]
+def tests(suite):
+    for item in suite:
+        yield from tests(item) if isinstance(item, unittest.TestSuite) else [item.id()]
+
+
+names = list(tests(unittest.defaultTestLoader.discover("tests", top_level_dir=".")))
 failed = 0
 with ThreadPoolExecutor(4) as pool:
     for name, code, text in pool.map(run, names):

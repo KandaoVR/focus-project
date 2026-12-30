@@ -23,8 +23,8 @@ def meeting():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", nargs="?", default="preview", choices=[
-        "preview", "actions", "trick", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume", "alive"])
+    parser.add_argument("command", nargs="?", default="app", choices=[
+        "app", "preview", "actions", "trick", "models", "follow", "caught", "status", "peek", "enroll", "forget", "meeting", "resume", "alive"])
     parser.add_argument("--cue", action="store_true", help="play a local spoken head-turn cue for caught")
     parser.add_argument("--voice", action="store_true", help="one 3-second Soniox cue")
     parser.add_argument("--speak", action="store_true", help="one generated excuse via macOS say")
@@ -51,6 +51,9 @@ def main():
         parser.error("--action requires caught, trick or preview")
     if args.cue and cmd != "caught":
         parser.error("--cue requires caught")
+    if cmd == "app":
+        from .desktop import main as window
+        return window()
     if cmd == "meeting":
         return meeting()
     if cmd == "resume":

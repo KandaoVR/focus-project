@@ -7,11 +7,11 @@ dependencies = ["numpy>=2", "opencv-python-headless>=4.10"]
 
 [project.optional-dependencies]
 things = ["ultralytics>=8.4"]
+window = ["pywebview>=6.2"]
 eyes = ["mlx-vlm>=0.3; sys_platform == 'darwin'"]
 voice = ["websockets>=15", "sounddevice>=0.5"]
 
 [dependency-groups]
 desktop-build = [
     "pyinstaller==6.22.3; sys_platform == 'win32'",
-    "pywebview==6.2.1; sys_platform == 'win32'",
 ]

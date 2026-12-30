@@ -92,6 +92,7 @@ class Brain:
         self.glance_until = 0.
         self.things = None             # what the room contains, if a detector is running
         self.subject = None            # the thing being inspected
+        self.grow = False              # the room was not scanned, so it learns it by looking around
         self.style = "spontaneous"     # or "focus": follows and obeys, starts nothing by itself
         self.talking = False           # somebody is speaking right now
         self.recent = deque(maxlen=2)
@@ -358,7 +359,13 @@ class Brain:
         self.play("startle", now)
 
     def wander(self, now):
-        """Look somewhere we have already mapped, away from here."""
+        """Look somewhere we have already mapped, away from here. Or a little past the edge, while the map is young."""
+        if self.grow:
+            pans = [k.pose[0] for k in self.room.frames]
+            edges = [pan for pan in (min(pans, default=0) - 30, max(pans, default=0) + 30)
+                     if abs(pan) <= 75 and not any(abs(pan - a) < 25 for a in self.avoid)]
+            if edges:
+                return self.look(np.array([min(edges, key=abs), 0.]), now, 2)
         spots = [k.pose for k in self.room.frames
                  if np.linalg.norm(k.pose - self.room.pose) > 10] or [self.room.places["home"]]
         self.look(self.rng.choice(spots), now, self.rng.uniform(1.2, 3))

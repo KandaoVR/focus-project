@@ -1,4 +1,4 @@
-"""A closer look. When somebody asks about what it sees, one small picture goes to OpenAI for the answer.
+"""A closer look. When somebody asks about what it sees, one small picture goes to the chosen provider for the answer.
 What it looks at by itself is described by a small vision model on this Mac, and so is everything without a key.
 
 Optional: needs the "eyes" extra and Apple silicon. It is small and can be wrong.
@@ -11,6 +11,8 @@ import urllib.request
 
 import cv2
 import numpy as np
+
+from . import config
 
 REPO, REVISION = "mlx-community/LFM2.5-VL-450M-8bit", "2f52612f8e65a1f45a152c5ad085f7d7ed852b27"
 HOLDING = "What is the person holding or showing? Answer in a few words."
@@ -26,27 +28,29 @@ def shrink(frame, width=WIDTH):
     return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
 
+EYES = ("You are the eyes of a small webcam robot. Say only what is really in the picture, in one short sentence. "
+        "Count carefully, half hidden people too. If the question assumes something that is not there, say so. Never guess who somebody is.")
+
+
 def ask_openai(frame, question, timeout=9):
     picture = "data:image/jpeg;base64," + base64.b64encode(shrink(frame, WIDTH if frame.shape[1] < 2 * frame.shape[0] else 1200)).decode()
     body = dict(model=ASKED, store=False, max_output_tokens=300, reasoning=dict(effort="low"),
-                instructions="You are the eyes of a small webcam robot. Say only what is really in the picture, in one short sentence. "
-                             "Count carefully, half hidden people too. If the question assumes something that is not there, say so. "
-                             "Never guess who somebody is.",
+                instructions=EYES,
                 input=[dict(role="user", content=[dict(type="input_text", text=question),
                                                   dict(type="input_image", image_url=picture)])])
     request = urllib.request.Request("https://api.openai.com/v1/responses", json.dumps(body).encode(), headers={
-        "Content-Type": "application/json", "Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+        "Content-Type": "application/json", "Authorization": "Bearer " + config.key("openai")})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         data = json.load(response)
     return " ".join(c["text"] for item in data["output"] for c in item.get("content") or [] if c["type"] == "output_text").strip()
 
 
 class Eyes:
-    def __init__(self):
-        self.pool = ThreadPoolExecutor(1)      # one thread owns the model
-        self.model = None
+    pool, model = ThreadPoolExecutor(1), None  # one thread owns the model, loaded once for every time it is switched on
 
     def load(self):
+        if self.model:
+            return
         os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
         from huggingface_hub import snapshot_download
         try:
@@ -55,7 +59,7 @@ class Eyes:
             print("  fetching the vision model, 0.5 GB, once", flush=True)
             path = snapshot_download(REPO, revision=REVISION)
         from mlx_vlm import load
-        self.model = load(path)
+        Eyes.model = load(path)
         self.answer(np.zeros((360, 640, 3), np.uint8), "What is this?")
 
     def prepare(self):
@@ -79,9 +83,11 @@ class Eyes:
 
     def asked(self, frame, question):
         """Somebody wants to know. The good eyes first, the ones on this Mac if the line is down."""
-        if frame is not None and os.getenv("OPENAI_API_KEY_9061"):
+        service = config.current()
+        if frame is not None and service and service["name"] != "gemini":    # Gemini looks for itself, in its own line
             try:
-                if answer := ask_openai(frame, question):
+                from .chat import look
+                if answer := ask_openai(frame, question) if service["name"] == "openai" else look(service, frame, question):
                     return answer
             except Exception as error:
                 print(f"  picture question failed ({type(error).__name__}), asking the small model", flush=True)

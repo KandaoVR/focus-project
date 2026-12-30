@@ -113,16 +113,21 @@ class Things(threading.Thread):
         detect(np.zeros((360, 640, 3), np.uint8))   # the first run compiles for several seconds
         return detect
 
-    def prepare(self):
+    loading, loaded = threading.Lock(), None    # one detector for every time it is switched on
+
+    def prepare(self, start=True):
         """Load before the camera wakes. The import stalls every thread for seconds."""
         try:
-            self.detect = self.detect or self.load()
+            with Things.loading:
+                if not self.detect:
+                    self.detect = Things.loaded = Things.loaded or self.load()
         except Exception as error:
             self.state = f"off ({type(error).__name__})"
             print(f"  cannot name things: {type(error).__name__}. Add --extra things to the command.", flush=True)
             return
         self.state = "looking"
-        self.start()
+        if start:
+            self.start()
 
     def run(self):
         while not self.quit:

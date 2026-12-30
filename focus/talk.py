@@ -1,21 +1,25 @@
 """Ears and mouth. Only the local process holds credentials.
 
-Ears: a local voice gate, then Soniox streaming. Silence is never uploaded.
-Mouth: one OpenAI Realtime session that picks a gesture first and then says one line.
-Transcripts reach OpenAI only when addressed to Focus, with a list of object labels
+Ears: a local voice gate, then speech to text (listener). Silence is never uploaded.
+Mouth: one OpenAI Realtime session that picks a gesture first and then says one line. Other providers use their own line.
+Transcripts reach the provider only when addressed to Focus, with a list of object labels
 such as "lamp (left)" so replies can be true. Frames and people's names never do.
 """
 import base64
+import io
 import json
-import os
 import queue
 import re
 import threading
 import time
+import urllib.request
+import uuid
+import wave
 from collections import deque
 
 import numpy as np
 
+from . import config
 from .sounds import refresh_audio, speaker
 
 RATE = 16000
@@ -100,6 +104,7 @@ class Ears(threading.Thread):
         self.link = None               # that session, while it is open
         self.asleep = threading.Event()   # nothing goes out, only the local wake word is listened for
         self.spot = lambda pcm: ""
+        self.listen = listener
 
     @staticmethod
     def microphone():
@@ -148,7 +153,7 @@ class Ears(threading.Thread):
 
     def session(self):
         gate = Gate()
-        socket = None
+        socket, version = None, config.version
         heard = []
         try:
             while self.enabled.is_set() and not self.quit.is_set():
@@ -163,7 +168,7 @@ class Ears(threading.Thread):
                     continue
                 self.tap("mic", at - BLOCK / RATE, block)
                 wanted = self.converse is not None
-                if socket and getattr(socket, "duplex", False) != wanted:
+                if socket and (getattr(socket, "duplex", False) != wanted or version != config.version):
                     socket.close()
                     socket = self.link = None
                 if own[0] if own else self.muted():
@@ -189,8 +194,8 @@ class Ears(threading.Thread):
                             heard = []
                     continue
                 if blocks and socket is None:
-                    self.state = "connecting"
-                    socket = self.converse(self.heard) if wanted else Transcript(self.events, self.heard)
+                    self.state, version = "connecting", config.version
+                    socket = self.converse(self.heard) if wanted else self.listen(self.events, self.heard)
                     self.link = socket if wanted else None
                     if not self.enabled.is_set() or self.quit.is_set() or self.asleep.is_set():
                         continue        # that took seconds, and meanwhile you said no
@@ -275,7 +280,7 @@ class Transcript:
         from websockets.sync.client import connect
         self.events, self.partial = events, partial
         self.ws = connect(SONIOX, open_timeout=6, close_timeout=1,
-                          additional_headers={"Authorization": "Bearer " + os.environ["SONIOX_API_KEY"]})
+                          additional_headers={"Authorization": "Bearer " + config.soniox()})
         self.ws.send(json.dumps(dict(
             model="stt-rt-v6", audio_format="pcm_s16le", sample_rate=RATE, num_channels=1,
             language_hints=["en", "zh"],
@@ -332,6 +337,67 @@ class Transcript:
             pass
 
 
+class Clips:
+    """The same for speech to text that takes one finished utterance at a time."""
+
+    def __init__(self, events, partial, words):
+        self.events, self.partial, self.words = events, partial, words
+        self.blocks = deque(maxlen=300)         # 30 s
+        self.jobs, self.failed = queue.Queue(), None
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def send(self, block):
+        if self.failed:
+            raise ConnectionError(self.failed)
+        self.blocks.append(block)
+
+    def finalize(self, start, end):
+        count = max(1, round((end - start) * RATE / BLOCK) + 1)
+        self.jobs.put((b"".join(list(self.blocks)[-count:]), start, end))
+        self.blocks.clear()
+
+    def keepalive(self, now):
+        pass
+
+    def read(self):
+        while (job := self.jobs.get()) is not None:
+            pcm, start, end = job
+            try:
+                if text := self.words(pcm):
+                    self.events.put(("heard", text, start, end))
+            except Exception as error:
+                self.failed = f"speech to text: {error or type(error).__name__}"[:90]
+                return
+
+    def close(self):
+        self.jobs.put(None)
+
+
+def minimax_words(service, pcm):
+    sound, edge = io.BytesIO(), uuid.uuid4().hex
+    with wave.open(sound, "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(pcm)
+    body = (f'--{edge}\r\nContent-Disposition: form-data; name="model"\r\n\r\nasr-1.0\r\n--{edge}\r\nContent-Disposition: form-data; '
+            f'name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode() + sound.getvalue() + f"\r\n--{edge}--\r\n".encode()
+    request = urllib.request.Request(service["base"] + "/speech_to_text", body, {
+        "Content-Type": "multipart/form-data; boundary=" + edge, "Authorization": "Bearer " + service["key"]})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response).get("text", "").strip()
+
+
+def listener(events, partial, local=None):
+    """The best speech to text there is a key for, else the small model on this Mac."""
+    service = config.current()
+    if config.soniox():
+        return Transcript(events, partial)
+    if service and service["name"] == "minimax":
+        return Clips(events, partial, lambda pcm: minimax_words(service, pcm))
+    if local and local.model is not None:
+        return Clips(events, partial, local.hear)
+    raise ConnectionError("add a Soniox key in Settings, so it can hear words")
+
+
 PERSONA = """You are Focus, a small motorised webcam living on a desk. Your body is a head that pans,
 tilts and zooms. You are curious, quick, vain about your lens and a little naughty, like a cartoon lamp.
 
@@ -361,6 +427,7 @@ class Mouth(threading.Thread):
         self.silent = False            # muted: replies still arrive as text
         self.quit = threading.Event()
         self.state = "ready"
+        self.open_line = None          # for providers other than OpenAI: their own kind of line, see alive.converse
         self.reach_for = lambda target: f"You cannot find a {target}. Say so."
 
     @property
@@ -389,7 +456,7 @@ class Mouth(threading.Thread):
         return data
 
     def run(self):
-        used = time.monotonic()
+        used, version = time.monotonic(), config.version
         try:
             socket = self.connect()  # the first joke should not wait for a handshake
         except Exception:
@@ -405,7 +472,11 @@ class Mouth(threading.Thread):
             if generation != self.generation:
                 continue                # hushed while it waited
             try:
+                if socket and (version != config.version or getattr(socket, "failed", None)):
+                    socket.close()
+                    socket = None
                 if socket is None:
+                    version = config.version
                     socket = self.connect()
                 used = time.monotonic()
                 self.respond(socket, generation, note, act)
@@ -418,9 +489,14 @@ class Mouth(threading.Thread):
             socket.close()
 
     def connect(self):
+        service = config.current()
+        if not service:
+            raise ConnectionError("no key")
+        if service["name"] != "openai":
+            return self.open_line()
         from websockets.sync.client import connect
         ws = connect(REALTIME, open_timeout=6, close_timeout=1, max_size=None,
-                     additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+                     additional_headers={"Authorization": "Bearer " + config.key("openai")})
         ws.send(json.dumps(dict(type="session.update", session=dict(
             type="realtime", instructions=PERSONA,
             output_modalities=["audio" if self.speak else "text"],
@@ -434,6 +510,10 @@ class Mouth(threading.Thread):
 
     def respond(self, ws, generation, note, act):
         if generation != self.generation:
+            return
+        if hasattr(ws, "remark"):       # it thinks, moves and speaks by itself
+            ws.remark(note)
+            ws.pump()
             return
         ws.send(json.dumps(dict(type="conversation.item.create", item=dict(
             type="message", role="user", content=[dict(type="input_text", text=note)]))))

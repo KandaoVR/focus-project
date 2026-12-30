@@ -6,7 +6,7 @@ The gesture library is the boundary between an agent and the physical camera. On
 
 From the checkout, try `uv run python -m focus preview --agent local`. Replace preview with `caught --cue --left` for a physical take, or `trick --left` for immediate motion. Local mode progresses from curiosity through excuses to open defiance. It uses a fixed sequence and works offline.
 
-For the optional model-based director, use Node 22.19+ with OPENAI_API_KEY_9061 exported in your interactive shell.
+For the optional model-based director, use Node 22.19+ with OPENAI_API_KEY exported in your interactive shell.
 
 ```sh
 npm ci --prefix agent --ignore-scripts
