@@ -10,7 +10,7 @@ SCALE = 9  # pixels per degree
 class Panorama:
     """Stitched from keyframes only. People are left out wherever another view saw past them."""
 
-    def __init__(self, yaw=100, pitch=45):
+    def __init__(self, yaw=165, pitch=90):
         self.yaw, self.pitch = yaw, pitch
         h, w = 2*pitch*SCALE, 2*yaw*SCALE
         self.sum, self.weight = np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32)
@@ -19,8 +19,15 @@ class Panorama:
 
     def region(self, pose, focal):
         """Canvas slices one view can touch, and where each pixel falls in that view."""
-        a, b = np.degrees(np.arctan(CENTER / focal)) * [1.12, 1.25]
-        x0, x1 = np.clip([(pose[0]-a+self.yaw)*SCALE, (pose[0]+a+self.yaw)*SCALE], 0, self.weight.shape[1]).astype(int)
+        # A tilted view spans more longitude, especially near the poles.
+        tilt = np.radians(pose[1])
+        nearest = focal*np.cos(tilt) - CENTER[1]*abs(np.sin(tilt))
+        a = np.degrees(np.arctan2(CENTER[0], nearest)) if nearest > 0 else 180.
+        b = np.degrees(np.arctan(np.linalg.norm(CENTER) / focal))
+        left, right = pose[0]-a, pose[0]+a
+        if left < -180 or right > 180 or nearest <= 0:
+            left, right = -self.yaw, self.yaw
+        x0, x1 = np.clip([np.floor((left+self.yaw)*SCALE), np.ceil((right+self.yaw)*SCALE)+1], 0, self.weight.shape[1]).astype(int)
         y0, y1 = np.clip([(pose[1]-b+self.pitch)*SCALE, (pose[1]+b+self.pitch)*SCALE], 0, self.weight.shape[0]).astype(int)
         yaw = np.radians(np.arange(x0, x1) / SCALE - self.yaw)[None, :]
         pitch = np.radians(np.arange(y0, y1) / SCALE - self.pitch)[:, None]
@@ -28,6 +35,7 @@ class Panorama:
         d = (world @ rotation(*pose)).astype(np.float32)
         z = np.maximum(d[..., 2], .05)
         u, v = (d[..., i]/z*focal + CENTER[i] for i in (0, 1))
+        u[d[..., 2] <= 0] = -1
         return (slice(y0, y1), slice(x0, x1)), u.astype(np.float32), v.astype(np.float32)
 
     def add(self, frame, pose, focal, boxes=()):
@@ -54,7 +62,7 @@ class Panorama:
 
     def render(self, box, frame=None, pose=None, focal=None, matched=()):
         """Memory dimmed, the live view in full colour where it really is."""
-        out = (self.image * .42).astype(np.uint8)
+        out = cv2.convertScaleAbs(self.image, alpha=.42)
         if frame is not None:
             where, u, v = self.region(pose, focal)
             inside = (u >= 0) & (u <= 639) & (v >= 0) & (v <= 359)

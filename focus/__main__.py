@@ -36,7 +36,7 @@ def main():
     alive = parser.add_argument_group("alive")
     alive.add_argument("--reel", action="store_true", help="perform only the filmed gag, then re-arm")
     alive.add_argument("--mischief", type=float, default=.6, help="0 calm to 1 naughty")
-    alive.add_argument("--reach", type=int, default=60, choices=range(20, 121), metavar="20-120", help="largest pan from home in degrees")
+    alive.add_argument("--reach", type=int, default=75, choices=range(20, 121), metavar="20-120", help="largest pan from home in degrees")
     alive.add_argument("--seconds", type=float, help="stop after this long")
     alive.add_argument("--port", type=int, default=8765)
     alive.add_argument("--no-panel", action="store_true")

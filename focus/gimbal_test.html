@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Focus 云台真机测试</title>
+<style>
+body{color:#e4eff0;background:#102426;font:16px/1.6 system-ui;margin:2rem auto;padding:0 1rem;max-width:640px}
+#pad{margin:2rem auto;width:160px;height:160px;border:1px solid #68878a;border-radius:50%;background:#243c40;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);place-items:center;touch-action:none;user-select:none}
+button{color:inherit;background:#304c50;border:0;border-radius:8px;padding:.6rem 1rem;cursor:pointer}
+#pad button{background:none;font-size:20px}
+[data-dir=up]{grid-area:1/2}[data-dir=left]{grid-area:2/1}[data-dir=right]{grid-area:2/3}[data-dir=down]{grid-area:3/2}
+#knob{grid-area:2/2;background:#aaddcc;border-radius:50%;width:36px;height:36px;cursor:grab}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#09191b;padding:1rem;max-height:35vh;overflow:auto}
+</style>
+<h1>云台真机测试</h1>
+<p>操作时自动切换至手动模式。轻点方向键转动 4°，左右键速度为 20，上下键为 10。拖动圆点以速度 60 移动，松手停止。</p>
+<div id="pad"><button data-dir="up" aria-label="向上">▲</button><button data-dir="left" aria-label="向左">◀</button>
+<span id="knob"></span><button data-dir="right" aria-label="向右">▶</button><button data-dir="down" aria-label="向下">▼</button></div>
+<button id="stop">停止运动</button>
+<h2>Studio 指令回执</h2><pre id="log" role="log">等待手动操作</pre>
+<script type="module">
+import {bindGimbal} from '/gimbal.js'
+const log=document.querySelector('#log')
+let generation=0
+function report(command,result){
+  log.textContent=(new Date().toLocaleTimeString()+'  '+command+'  '+result+'\n'+log.textContent).slice(0,9000)
+}
+async function follow(command,id,version){
+  for(let attempt=0;attempt<12;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,350))
+    if(version!==generation)return
+    const state=await (await fetch('/operation/'+encodeURIComponent(id))).json()
+    if(version!==generation)return
+    if(!['pending','running'].includes(state.status)||attempt===11){
+      report(command,JSON.stringify(state))
+      return
+    }
+  }
+}
+async function send(_,command){
+  const version=++generation
+  let result
+  try{
+    const response=await fetch('/move',{method:'POST',keepalive:command==='stop',body:command})
+    result=await response.text()
+    if(response.ok){
+      const state=JSON.parse(result)
+      if(state.operation_id&&['pending','running'].includes(state.status))
+        follow(command,state.operation_id,version).catch(error=>report(command,error.message))
+    }
+  }catch(error){result=error.message}
+  report(command,result)
+}
+const binding=bindGimbal(document.querySelector('#pad'),document.querySelector('#knob'),send)
+document.querySelector('#stop').onclick=async()=>{binding.releasePad();await binding.flushed();await send(null,'stop')}
+</script></html>

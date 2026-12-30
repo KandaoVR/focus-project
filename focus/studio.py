@@ -209,12 +209,63 @@ class Studio:
             return self.call("get_gimbal_status")["running"]
         return None
 
+    def ensure_manual(self):
+        status = self.call("get_device_status")
+        check(status, direct=True)
+        if status["current_mode"] == "manual":
+            return
+        temporary = self.direct_capture and not status["preview_enabled"]
+        if not status["preview_enabled"]:
+            if self.capture is not None:
+                self.pause_capture()
+            self._set_preview(True)
+        try:
+            self.command("set_control_mode", mode="manual")
+        finally:
+            if temporary:
+                self._set_preview(False)
+
     def guard(self):
         status = self.call("get_device_status")
         check(status, direct=self.direct_capture)
         if status["current_mode"] != "manual" or status["device_id"] != self.device:
             raise RuntimeError("Control changed during take")
         return status
+
+    @contextmanager
+    def preview_for_zoom(self):
+        """Temporarily hand the camera to Studio for a direct-mode lens change."""
+        self.guard()
+        self.pause_capture()
+        restore_off = not self.guard()["preview_enabled"]
+        try:
+            if restore_off:
+                self._set_preview(True)
+            yield
+        finally:
+            if restore_off:
+                self._set_preview(False)
+
+    @contextmanager
+    def panel_stream(self):
+        """Own the selected video source for one panel on/off cycle."""
+        if self.direct_capture:
+            try:
+                yield
+            finally:
+                self.pause_capture()
+            return
+        status = self.call("get_device_status")
+        check(status, direct=True)  # preview may be off before opening the stream
+        self.device = status["device_id"]
+        if not self.device:
+            raise RuntimeError("No camera ID")
+        try:
+            if not status["preview_enabled"]:
+                self._set_preview(True)
+            yield
+        finally:
+            self._set_preview(False)
 
     @contextmanager
     def take(self):

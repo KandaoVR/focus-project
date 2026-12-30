@@ -15,3 +15,5 @@ renders/
 *.onnx
 *.npy
 *.wav
+FocusStudio
+reel/test*

@@ -23,6 +23,66 @@ from focus.things import Thing, Things
 from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
 
 
+class DirectCaptureTests(unittest.TestCase):
+    def test_opens_video_before_moving_the_gimbal(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                app = Alive(Mock(direct_capture=direct), reel=True, watch_calls=False)
+                app.s.call.return_value = {"zoom_level": 0}
+                app.snapshot = Mock(side_effect=RuntimeError("stream unavailable"))
+                app.home = Mock()
+                with self.assertRaisesRegex(RuntimeError, "stream unavailable"):
+                    app.learn(42)
+                app.home.assert_not_called()
+
+                frame = np.zeros((360, 640, 3), np.uint8)
+                app.snapshot = Mock(return_value=frame)
+                def check_first_frame(now):
+                    self.assertIs(app.frame, frame)
+                    raise InterruptedError
+                app.home.side_effect = check_first_frame
+                with self.assertRaises(InterruptedError):
+                    app.learn(42)
+                app.home.assert_called_once()
+
+    def test_map_waits_for_confirmed_wide_view(self):
+        for direct in (False, True):
+            studio = Mock(direct_capture=direct)
+            studio.preview_for_zoom.return_value = nullcontext()
+            app = Alive(studio, reel=True, watch_calls=False)
+            app.snapshot = Mock()
+            studio.call.side_effect = [{"zoom_level": 70}, {}, {"zoom_level": 70}, {}, {"zoom_level": 0}]
+            with patch("focus.alive.time.sleep"):
+                app.prepare_map_view()
+            self.assertEqual([c.kwargs for c in studio.call.call_args_list if c.args == ("set_zoom",)],
+                             [{"level": 0}, {"level": 0}])
+            self.assertEqual(studio.preview_for_zoom.call_count, int(direct))
+            app.snapshot.assert_called_once()
+
+    def test_runs_without_studio_zoom_when_preview_is_unavailable(self):
+        studio = Mock(direct_capture=True)
+        studio.call.side_effect = RuntimeError("PREVIEW_DISABLED")
+        app = Alive(studio, reel=True, watch_calls=False)
+        app.brain = Mock()
+        app.wake = Mock()
+        app.tick = Mock()
+
+        def direct_tick():
+            app.set_lens(50, 1.)
+            app.events.put(("panel", ("zoom_out", None), 1., 1.))
+            app.handle(2.)
+            app.check_lens(2.)
+            app.stopping.set()
+
+        app.tick.side_effect = direct_tick
+        app.run()
+        app.wake.assert_called_once_with()
+        app.tick.assert_called_once_with()
+        studio.call.assert_not_called()
+        self.assertFalse(app.zoomed(2.))
+        self.assertFalse(app.zoom_lands())
+
+
 class SlamTests(unittest.TestCase):
     def test_bearing_round_trip(self):
         self.assertTrue(np.allclose(bearing([320, 180], [31, -8], 430), [31, -8]))
@@ -512,6 +572,17 @@ class ScanTake(_Simulated):
 
     def moves(self):
         return [a for _, n, a in self.studio.log if n == "move_gimbal"]
+
+    def test_stop_keeps_preview_running_before_first_scan_frame(self):
+        app = self.asleep_studio()
+        app.brain = None
+        app.events.put(("panel", ("stop", None), 0, 0))
+        with patch.object(app, "tick", wraps=app.tick) as tick:
+            app.run(.8)
+        self.assertTrue(tick.called)
+        self.assertTrue(app.brain.frozen)
+        self.assertFalse(app.leaving)
+        self.assertEqual(self.moves(), [])
 
     def test_stop_during_the_scan_stops_the_scan(self):
         app = self.asleep_studio()
