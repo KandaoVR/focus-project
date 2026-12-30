@@ -23,6 +23,66 @@ from focus.things import Thing, Things
 from tests.simulator import FOCAL, FakeStudio, Recognizer, Room, Walker
 
 
+class DirectCaptureTests(unittest.TestCase):
+    def test_opens_video_before_moving_the_gimbal(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct):
+                app = Alive(Mock(direct_capture=direct), reel=True, watch_calls=False)
+                app.s.call.return_value = {"zoom_level": 0}
+                app.snapshot = Mock(side_effect=RuntimeError("stream unavailable"))
+                app.home = Mock()
+                with self.assertRaisesRegex(RuntimeError, "stream unavailable"):
+                    app.learn(42)
+                app.home.assert_not_called()
+
+                frame = np.zeros((360, 640, 3), np.uint8)
+                app.snapshot = Mock(return_value=frame)
+                def check_first_frame(now):
+                    self.assertIs(app.frame, frame)
+                    raise InterruptedError
+                app.home.side_effect = check_first_frame
+                with self.assertRaises(InterruptedError):
+                    app.learn(42)
+                app.home.assert_called_once()
+
+    def test_map_waits_for_confirmed_wide_view(self):
+        for direct in (False, True):
+            studio = Mock(direct_capture=direct)
+            studio.preview_for_zoom.return_value = nullcontext()
+            app = Alive(studio, reel=True, watch_calls=False)
+            app.snapshot = Mock()
+            studio.call.side_effect = [{"zoom_level": 70}, {}, {"zoom_level": 70}, {}, {"zoom_level": 0}]
+            with patch("focus.alive.time.sleep"):
+                app.prepare_map_view()
+            self.assertEqual([c.kwargs for c in studio.call.call_args_list if c.args == ("set_zoom",)],
+                             [{"level": 0}, {"level": 0}])
+            self.assertEqual(studio.preview_for_zoom.call_count, int(direct))
+            app.snapshot.assert_called_once()
+
+    def test_runs_without_studio_zoom_when_preview_is_unavailable(self):
+        studio = Mock(direct_capture=True)
+        studio.call.side_effect = RuntimeError("PREVIEW_DISABLED")
+        app = Alive(studio, reel=True, watch_calls=False)
+        app.brain = Mock()
+        app.wake = Mock()
+        app.tick = Mock()
+
+        def direct_tick():
+            app.set_lens(50, 1.)
+            app.events.put(("panel", ("zoom_out", None), 1., 1.))
+            app.handle(2.)
+            app.check_lens(2.)
+            app.stopping.set()
+
+        app.tick.side_effect = direct_tick
+        app.run()
+        app.wake.assert_called_once_with()
+        app.tick.assert_called_once_with()
+        studio.call.assert_not_called()
+        self.assertFalse(app.zoomed(2.))
+        self.assertFalse(app.zoom_lands())
+
+
 class SlamTests(unittest.TestCase):
     def test_bearing_round_trip(self):
         self.assertTrue(np.allclose(bearing([320, 180], [31, -8], 430), [31, -8]))
@@ -513,6 +573,17 @@ class ScanTake(_Simulated):
     def moves(self):
         return [a for _, n, a in self.studio.log if n == "move_gimbal"]
 
+    def test_stop_keeps_preview_running_before_first_scan_frame(self):
+        app = self.asleep_studio()
+        app.brain = None
+        app.events.put(("panel", ("stop", None), 0, 0))
+        with patch.object(app, "tick", wraps=app.tick) as tick:
+            app.run(.8)
+        self.assertTrue(tick.called)
+        self.assertTrue(app.brain.frozen)
+        self.assertFalse(app.leaving)
+        self.assertEqual(self.moves(), [])
+
     def test_stop_during_the_scan_stops_the_scan(self):
         app = self.asleep_studio()
         app.events.put(("panel", ("mic", "off"), 0, 0))
@@ -523,7 +594,7 @@ class ScanTake(_Simulated):
         app.see = press
         with self.assertRaisesRegex(RuntimeError, "Stopped"):
             app.wake()
-        self.assertLess(len(self.moves()), 3)
+        self.assertLessEqual(len(self.moves()), 5)
         self.assertEqual(app.settings, {"mic": "off"})
 
     def downs(self):
@@ -562,7 +633,7 @@ class ScanTake(_Simulated):
         self.studio.raw = busy
         app.wake()
         self.assertTrue(app.ready)
-        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 1)
+        self.assertEqual(sum(m["direction"] == "left" and m["angle"] == 270 for m in self.moves()), 1)
         np.testing.assert_allclose(self.studio.pose(self.now + 3), [0, 0], atol=4)
         self.step(app, 5)
 
@@ -571,7 +642,7 @@ class ScanTake(_Simulated):
         self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]
         with self.assertRaisesRegex(RuntimeError, "Could not see"):
             app.wake()
-        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 2)
+        self.assertEqual(sum(m["direction"] == "left" and m["angle"] == 270 for m in self.moves()), 2)
 
     def test_looks_up_at_the_sky_and_comes_back(self):
         app, _ = self.app()
@@ -652,8 +723,8 @@ class ScanTake(_Simulated):
         self.studio.log.clear()
         app.brain.wake_up(self.now)
         self.step(app, 1.5)
-        self.assertEqual([n for _, n, _ in self.studio.log if "gimbal" in n], ["reset_gimbal"])
-        self.step(app, 13)
+        self.assertEqual([(m["direction"], m["angle"]) for m in self.moves()], [("left", 270)])
+        self.step(app, 22)
         self.assertIsNone(app.homing_at)
         self.assertTrue(self.moves())                       # then it looks around
         self.assertLess(abs(self.studio.pose()[1]), 12)
@@ -674,6 +745,19 @@ class ScanTake(_Simulated):
 
 
 class ButtonTake(_Simulated):
+    def test_panel_dance_suspends_tracking_until_last_beat(self):
+        app, _ = self.app()
+        self.studio.log.clear()
+        self.studio.ensure_manual = lambda: self.studio.command("set_control_mode", mode="manual")
+        app.events.put(("panel", ("dance", None), self.now, 0))
+        self.step(app, 20)
+        commands = [(name, args) for _, name, args in self.studio.log
+                    if name in ("move_gimbal", "set_ai_tracking")]
+        tracking = [(i, args["enabled"]) for i, (name, args) in enumerate(commands)
+                    if name == "set_ai_tracking"]
+        self.assertEqual(tracking, [(0, False), (len(commands)-1, True)])
+        self.assertGreater(len(commands), 2)
+
     def test_silent_and_wide_in_a_call(self):
         app, _ = self.app()
         app.mouth = type("Mouth", (), dict(silent=False, busy=False, speak=True, hush=lambda s: None,
@@ -768,6 +852,13 @@ class NeckTests(unittest.TestCase):
         self.assertFalse(n.lost_order(n.began + .4))            # too early to tell
         self.assertTrue(n.aim(np.array([16., 0]), n.began + .8))    # never left, so that order was lost and it is there already
         self.assertEqual(len(self.orders), 2)
+
+    def test_dance_crosses_the_full_horizontal_sweep_in_one_command(self):
+        self.room.pose = np.array([-28., 0.])
+        self.neck.quick = True
+        self.neck.aim(np.array([28., 0.]), 0., dance=True, speed=81)
+        self.assertEqual(self.orders[0]["angle"], round(56 * GAIN, 1))
+        np.testing.assert_allclose(self.neck.end, [28., 0.])
 
     def test_a_diagonal_has_no_pause_in_the_middle(self):
         n = self.neck

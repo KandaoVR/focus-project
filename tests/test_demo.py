@@ -60,6 +60,45 @@ class DemoTests(unittest.TestCase):
         self.assertFalse(s.command("move_gimbal")["settled"])
         self.assertEqual(s.call.call_count, 2)
 
+    def test_motor_only_session_keeps_preview_closed(self):
+        studio = Studio()
+        status = dict(device_id="example", device_connected=True, privacy_mode_active=False,
+                      is_upgrading=False, is_recording=False, virtual_camera_enabled=False,
+                      preview_enabled=False, current_mode="ai_tracking")
+        settings = {"ai_tracking": {"enabled": True}}
+        studio.call = MagicMock(side_effect=lambda name: status if name == "get_device_status" else settings)
+        def command(name, **args):
+            if name == "set_control_mode":
+                status["current_mode"] = args["mode"]
+        studio.command = MagicMock(side_effect=command)
+        with patch.object(studio, "_set_preview") as preview, patch.object(studio, "_open_capture") as capture:
+            with studio.take(motor_only=True):
+                studio.guard(motor_only=True)
+            status["current_mode"] = "ai_tracking"
+            studio.ensure_manual()
+            preview.assert_not_called()
+            capture.assert_not_called()
+
+    def test_direct_capture_reuses_stream_and_restores_preview(self):
+        studio = Studio()
+        studio.direct_capture = True
+        studio.guard = MagicMock(return_value={"preview_enabled": True})
+        studio.raw = MagicMock()
+        capture = MagicMock()
+        capture.get.return_value = 30.0
+        frame = np.zeros((2, 2, 3), np.uint8)
+        capture.read.return_value = True, frame
+        with patch.object(studio, "_camera_index", return_value=2), \
+                patch("focus.studio.cv2.VideoCapture", return_value=capture) as open_camera:
+            self.assertIs(studio.frame(), frame)
+            self.assertIs(studio.frame(), frame)
+            studio.pause_capture()
+        open_camera.assert_called_once_with(2, cv2.CAP_DSHOW)
+        capture.release.assert_called_once_with()
+        self.assertEqual([call.args for call in studio.raw.call_args_list],
+                         [("set_preview",), ("set_preview",)])
+        self.assertEqual([call.kwargs["enabled"] for call in studio.raw.call_args_list], [False, True])
+
     def test_interrupt_restores_tracking(self):
         s = Studio()
         settings = dict(ai_tracking={"enabled":True,"framing":"head","speed":"normal"},
@@ -75,6 +114,15 @@ class DemoTests(unittest.TestCase):
                 raise KeyboardInterrupt
         self.assertEqual([call.args[0] for call in s.command.call_args_list],
                          ["set_control_mode","stop_move_gimbal","set_ai_tracking"])
+
+    def test_preview_timeout_can_be_confirmed_by_status(self):
+        studio = Studio()
+        studio.raw = MagicMock(side_effect=TimeoutError("set_preview"))
+        studio.call = MagicMock(return_value={"preview_enabled": False})
+        studio._set_preview(False)
+        studio.call.assert_called_once_with("get_device_status")
+        with self.assertRaisesRegex(TimeoutError, "set_preview"):
+            studio._set_preview(True)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ The second form needs `SONIOX_API_KEY` and `OPENAI_API_KEY_9061` exported. Open 
 | **Modes** | *Spontaneous* chats and plays. *Focus* follows you and speaks only when called, using Soniox for the words. *Meeting* is off duty. Switch on the panel or say “focus mode”. |
 | **Close-up vision** ([eyes.py](focus/eyes.py)) | Ask “what am I holding?” or “how many people do you see?” and it looks for itself: every move returns a picture (768 px, about 30 to 50 KB, some 400 tokens) and the map, so it can turn, aim, zoom and check until it knows. What it looks at by itself, and everything when the line is down, is described by a small vision model on this Mac, which is often wrong. Optional: `--extra eyes`, Apple silicon, 0.5 GB download once, [LFM 1.0 licence](https://huggingface.co/mlx-community/LFM2.5-VL-450M-8bit). |
 | **Sleep** ([wake.py](focus/wake.py)) | After five quiet minutes, or when asked, it yawns and hangs its head. Asleep, a speech model on this Mac listens for “Hey Focus” or “wake up”. Nothing is sent and nothing is billed. |
-| **Power** | *Turn off* on the page hands back the camera and microphone, *Turn on* starts again. The page itself stays up until you stop the command. |
+| **Stream** | *Turn off* closes the preview and hands back the camera and microphone. *Turn on* starts the demo and opens the preview. The page itself stays up until you stop the command. |
 | **Face** ([face.js](focus/face.js)) | Eyes that blink, lead the head and show how it feels. Full screen at http://localhost:8765/face, meant for a small display beside the camera. |
 | **Who** ([people.py](focus/people.py)) | A voice is paired with the face whose mouth moved. After `focus enroll --name you`, strangers get a head shake, though anyone can say stop. |
 | **Things** ([things.py](focus/things.py)) | Names common objects on this Mac and pins them to the map. Say “zoom into the air conditioner”, click its box in the panel, or wait until it gets curious by itself. The replies get these labels, and a picture only when you ask for something that needs a look. The first run downloads a 27 MB model. The detector, [Ultralytics YOLOE](https://docs.ultralytics.com/models/yoloe/), is AGPL-3.0, so it stays an optional extra. |
@@ -100,9 +100,29 @@ The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mir
 
 ## Development
 
-`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. `./reel/run.sh ad.py --draft --out renders/work/draft 40 150 230` renders quick Blender stills once `python3 reel/assets.py` has fetched the scans, and [docs/filming.md](docs/filming.md) covers the films.
+`uv run python -m tests` runs offline checks. `uv run python -m focus.probe` performs a physical right-and-back 5° calibration and reports image displacement. On Windows, use `reel\run.bat build.py --draft --out renders\work\draft 1 88 110 200`; on macOS/Linux use `./reel/run.sh build.py --draft --out renders/work/draft 1 88 110 200`. Both render quick Blender stills. [docs/filming.md](docs/filming.md) covers the films.
 
 ## Windows reference
+
+### Build the desktop EXE
+
+On 64-bit Windows, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uv --version` works in a new terminal. If the checkout already has `.local\uv-tool\bin\uv.exe`, the script uses that copy. From the repository root, run:
+
+```powershell
+.\package.bat
+```
+
+[package.bat](package.bat) creates a dedicated Python 3.13 environment, installs the versions in [uv.lock](uv.lock), and downloads and verifies the face and object detection models. The first build needs internet access. Later builds reuse the cached models and build files in `.local\`. Close any running copy of `Project Focus.exe` before rebuilding.
+
+Double-click **Project Focus.exe** in the repository root to open the desktop panel. The target PC needs Microsoft Edge WebView2 Runtime and Kandao Focus Studio. Place the Studio installation folder beside the EXE as `FocusStudio\`, or set `FOCUS_SERVER` to the full path to `focusstudio-mcp-server.exe`.
+
+Commit the build script, [PyInstaller spec](Project%20Focus.spec), application source and dependency files together. Git already ignores the generated EXE and the local build directory.
+
+### Capture modes
+
+`focus.bat` (or `python -m focus alive`) uses Focus Studio snapshots by default. In snapshot mode the panel opens Studio preview for capture and closes it on shutdown. In direct mode it releases the DirectShow camera on shutdown.
+
+Set `$env:FOCUS_CAPTURE = 'direct'` in PowerShell to opt into direct USB capture. Direct mode turns off Studio preview while it owns the stream, and the demo uses a fixed view without requesting zoom or close-ups. FFmpeg on PATH detects the DirectShow index for `Kandao Focus Camera`; set `FOCUS_CAMERA_INDEX` to skip detection.
 
 `gimbal_controller_win.py` demonstrates gimbal controls using Tkinter and a local MCP server. It expects `focusstudio-mcp-server.exe` alongside the script.
 

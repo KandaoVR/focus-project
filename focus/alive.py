@@ -4,11 +4,13 @@ Only this loop talks to Studio. Ears and mouth are threads that post events. Eve
 is a relative command that ends by itself, so a crash cannot leave the head turning.
 """
 from collections import deque
+from contextlib import nullcontext
 import base64
 import os
 import queue
 import re
 import signal
+import sys
 import threading
 import time
 import traceback
@@ -22,7 +24,8 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
-from .neck import GAIN, LATENCY, TOP, Neck, travel_time
+from .home import Homing
+from .neck import GAIN, LATENCY, SCAN_DOWN, TOP, Neck, travel_time
 from .panorama import Panorama
 from .people import People
 from .slam import Map, bearing, project
@@ -40,10 +43,15 @@ DOWN = 34.      # chin on its chest
 LENS = .4       # seconds until a zoom command is certainly on screen, measured .2
 
 
+class ScanCancelled(RuntimeError):
+    """A panel command ended the startup scan."""
+
+
 class Alive:
     def __init__(self, studio, *, ears=False, speak=False, brain=True, mischief=.6, reel=False,
-                 reach=60, watch_calls=True, things=False):
+                 reach=75, watch_calls=True, things=False):
         self.s = studio
+        self.direct_capture = getattr(studio, "direct_capture", False)
         self.room = Map()
         self.panorama = Panorama()
         self.room.on_keyframe = lambda frame, pose, boxes: self.panorama.add(frame, pose, self.room.focal, boxes)
@@ -85,9 +93,10 @@ class Alive:
         for part in (self.ears, self.mouth, self.sounds):
             if part:
                 part.tap = self.recorder.add
-        self.calls = Calls() if watch_calls else None
+        self.calls = Calls() if watch_calls and sys.platform == "darwin" else None
         self.options = dict(mischief=mischief, reel=reel)
         self.brain = None
+        self.panel_dance_steps = None
         self.gate, self.gate_at, self.clear_since = None, 0., None
         self.call = None
         self.held = False              # meeting asked for by voice or panel
@@ -100,11 +109,14 @@ class Alive:
     # Sensing
 
     def snapshot(self):
-        data = self.s.raw("capture_snapshot", return_image=True, save_to_disk=False)
-        image = next(i["data"] for i in data["content"] if i["type"] == "image")
-        frame = cv2.imdecode(np.frombuffer(base64.b64decode(image), np.uint8), cv2.IMREAD_COLOR)
-        if frame is None:
-            raise RuntimeError("Empty camera frame")
+        if hasattr(self.s, "frame"):
+            frame = self.s.frame()
+        else:
+            data = self.s.raw("capture_snapshot", return_image=True, save_to_disk=False)
+            image = next(i["data"] for i in data["content"] if i["type"] == "image")
+            frame = cv2.imdecode(np.frombuffer(base64.b64decode(image), np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                raise RuntimeError("Empty camera frame")
         self.sharp = frame
         return cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
 
@@ -121,7 +133,7 @@ class Alive:
             self.call = self.calls.active() if self.calls else None
         if MEETING.exists() or self.held or self.call or s["virtual_camera_enabled"]:
             return "meeting"
-        if not s["preview_enabled"]:
+        if not s["preview_enabled"] and not self.direct_capture:
             return "preview off"
         # We always leave the camera in manual. Anything else is a hand on the controls.
         if self.gate is None and s["current_mode"] != "manual":
@@ -130,6 +142,11 @@ class Alive:
 
     def enter(self, gate, now):
         """Go normal. Quiet first, then hand the camera to Studio's own tracking."""
+        if self.homing_at is not None:
+            self.s.call("stop_move_gimbal")
+            self.homing_at = None
+        if self.direct_capture:
+            self.s.pause_capture()
         self.gate, self.clear_since = gate, None
         if self.ears:
             self.ears.enabled.clear()   # call audio never leaves this Mac through us
@@ -188,13 +205,13 @@ class Alive:
         return faces, arrived
 
     def set_lens(self, level, now):
-        if level != self.lens:
+        if not self.direct_capture and level != self.lens:
             self.s.call("set_zoom", level=level)
             self.lens, self.lens_at, self.lens_sure = level, now, False
 
     def check_lens(self, now):
         """Studio sometimes drops a zoom command. Believe the camera, not the order."""
-        if self.lens_sure or now - self.lens_at < LENS:
+        if self.direct_capture or self.lens_sure or now - self.lens_at < LENS:
             return
         self.lens_sure = abs(self.s.call("get_camera_settings")["zoom_level"] - self.lens) < 2
         if not self.lens_sure:
@@ -205,9 +222,23 @@ class Alive:
         """Anything but certainly wide. The head and the map wait for this."""
         return self.lens > 0 or not self.lens_sure
 
+    def prepare_map_view(self):
+        # Direct capture can inherit a hardware crop even when our local lens is zero.
+        if self.s.call("get_camera_settings").get("zoom_level") != 0:
+            with self.s.preview_for_zoom() if self.direct_capture else nullcontext():
+                for _ in range(3):
+                    self.s.call("set_zoom", level=0)
+                    time.sleep(LENS + .05)
+                    if self.s.call("get_camera_settings").get("zoom_level") == 0:
+                        break
+                else:
+                    raise RuntimeError("Cannot start mapping: Studio did not confirm maximum field of view")
+        self.lens, self.lens_sure = 0, True
+        self.frame = self.snapshot()  # confirm wide video is available before moving the head
+
     # Waking up
 
-    def wake(self, span=30):
+    def wake(self, span=120):
         """Move around, learn the room, come home, nod."""
         last = False
         while True:
@@ -218,6 +249,8 @@ class Alive:
                 if str(error) == "Scan ended: meeting":
                     self.room.reset()
                     continue
+                if str(error) == "Scan ended: taken over":
+                    raise RuntimeError("Studio left manual mode during the scan. Switch Studio to Manual, then press Turn on to retry.") from error
                 if str(error) != LOST:
                     raise
                 if self.room.points >= 25 or self.people.visible(time.monotonic()):
@@ -249,6 +282,8 @@ class Alive:
             self.heed()
             now = time.monotonic()
             if self.status() == "meeting":
+                if self.direct_capture:
+                    self.s.pause_capture()
                 clear = now + 4
             elif now >= clear:
                 return
@@ -274,7 +309,8 @@ class Alive:
                 if name == "power":
                     self.leaving = True
                     self.tuck_in()
-                raise RuntimeError("Stopped before it knew the room")
+                button = "Turn off" if name == "power" else "Stop moving"
+                raise ScanCancelled(f"Stopped during room scan: {button}")
             if name in {"mic", "voice", "character"}:
                 self.settings[name] = arg
             elif name in MODES:
@@ -282,25 +318,31 @@ class Alive:
                 self.settings["mode"] = name
 
     def home(self, now):
-        """The head may be anywhere, chin down most likely. The camera finds its own centre: a swing through
-        the whole range, up to ten seconds. Interrupting it leaves the head anywhere."""
-        self.s.call("reset_gimbal", reset_zoom=False)
-        self.homing_at, self.calm_since = now, None
-        self.neck.end, self.neck.early, self.neck.misses = np.zeros(2), False, [0, 0]
-        self.neck.busy_until, self.neck.order = now, None
+        self.home_sequence = Homing(self.s, speed=int(os.getenv("FOCUS_HOME_SPEED", "90")))
+        self.homing_at = now
+        self.home_sequence.advance(now)
+        self.neck.early, self.neck.order = False, None
+        self.neck.busy_until = now
+
+    def advance_home(self, now):
+        try:
+            complete = self.home_sequence.advance(now)
+        except Exception:
+            self.s.call("stop_move_gimbal")
+            self.homing_at = None
+            raise
+        if complete:
+            self.homing_at = None
+            self.neck.end, self.neck.misses = np.zeros(2), [0, 0]
+        return complete
 
     def homing(self, now):
-        """After waking, while the camera centres itself. The eyes stay open, the body waits."""
-        pose, before = self.room.pose.copy(), self.calm_pose
-        self.calm_pose = pose
-        if not self.room.tracked or before is None or np.linalg.norm(pose - before) > .6 or now - self.homing_at < 2:
-            self.calm_since = None
-        self.calm_since = self.calm_since or now
-        if self.brain.frozen:
+        if self.brain.frozen or self.leaving:
             self.s.call("stop_move_gimbal")
-        elif now - self.homing_at < 12 and not (self.room.tracked and now - self.calm_since > 2):
+            self.homing_at = None
+            return False
+        if not self.advance_home(now):
             return True
-        self.homing_at = None
         if self.brain.playing == "wakes":       # now the look around
             person = self.brain.person(now)
             self.brain.play("wakes", now, person.at if person else self.room.places["home"])
@@ -310,7 +352,7 @@ class Alive:
         """Off is head down, whatever it was doing."""
         left = float(DOWN - self.neck.end[1])
         if left > 5:
-            self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=100, timeout=4000)
+            self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=90, timeout=4000)
             time.sleep(LATENCY + travel_time(left, 1) + .2)
             self.neck.end = np.array([self.neck.end[0], DOWN])
 
@@ -319,26 +361,35 @@ class Alive:
         before, calm, end = None, 0, time.monotonic() + timeout
         while calm < needed and time.monotonic() < end:
             self.heed()
-            frame = self.snapshot()
+            frame = self.frame = self.snapshot()
             small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
             calm = calm + 1 if before is not None and np.abs(small - before).mean() < 3 else 0
             before = small
         return frame
 
     def learn(self, span):
+        started = time.monotonic()
         print("Waking up · clear the space around the head", flush=True)
+        self.prepare_map_view()
+        self.heed()
         self.home(time.monotonic())
-        time.sleep(2)
+        while not self.advance_home(time.monotonic()):
+            self.heed()
+            if reason := self.status():
+                self.s.call("stop_move_gimbal")
+                self.homing_at = None
+                raise RuntimeError(f"Scan ended: {reason}")
+            self.frame = self.snapshot()
         self.settle(12, 40)
         self.homing_at = None
         if self.leaving:
             self.tuck_in()
-            raise RuntimeError("Stopped before it knew the room")
+            raise ScanCancelled("Stopped during room scan: Turn off")
         # The lens may have been focused on the desk. It needs 4 to 6 s, some of them spent above.
         end = time.monotonic() + 3
         while time.monotonic() < end:
             self.heed()
-            self.snapshot()
+            self.frame = self.snapshot()
         self.settle()
         self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
         self.brain.things = self.things
@@ -348,19 +399,60 @@ class Alive:
         self.neck.end = np.zeros(2)
         self.see(time.monotonic(), self.neck.end)
         # Small steps outward so that every view overlaps the last one.
-        for pan, tilt in [(0, 0), *[(a, 0) for a in range(-12, -span-1, -12)], (-14, -9), (14, -9),
-                          *[(a, 0) for a in range(12, span+1, 12)], (0, 9), (0, 0)]:
-            self.travel((pan, tilt))
+        self.travel((0, 0))
+        for axis, sign, extent in ((0, -1, span), (0, 1, span), (1, -1, 60), (1, 1, SCAN_DOWN)):
+            distances = [*range(12, extent, 12), extent]
+            # On the mapped return path, localize between longer moves instead
+            # of stopping at every outbound keyframe again.
+            for index, distance in enumerate(distances + list(range(extent - 36, 0, -36)) + [0]):
+                angle = sign * distance
+                # Use the horizontal return stops for a second, raised strip.
+                raised = axis == 0 and index >= len(distances) and distance > 0
+                target = (angle, -18 if raised else 0) if axis == 0 else (0, angle)
+                try:
+                    self.travel(target)
+                except RuntimeError as error:
+                    if (axis != 1 and not raised) or str(error) != LOST:
+                        raise
+                    self.level_after_pitch_loss()
+                    break
+            else:
+                continue
+            break  # finish this scan with the views already collected
         error = float(np.linalg.norm(self.room.pose))
         if len(self.room.frames) < 3 or not self.room.tracked:
             raise RuntimeError(LOST)
-        print(f"Ready · {len(self.room.frames)} views mapped, back home within {error:.1f}°", flush=True)
+        elapsed = time.monotonic() - started
+        print(f"Ready · {len(self.room.frames)} views mapped in {elapsed:.1f}s, {error:.1f}° from home", flush=True)
         self.brain.next_whim = time.monotonic() + 10
         self.ready = True
 
+    def level_after_pitch_loss(self):
+        print("  pitch scan lost tracking, returning pitch to level", flush=True)
+        pose = self.room.pose.copy()
+        self.heed()
+        if reason := self.status():
+            raise RuntimeError(f"Scan ended: {reason}")
+        if abs(pose[1]) > 1:
+            self.move(-float(pose[1]), axis=1)
+        pose[1] = 0.
+        self.neck.end = pose.copy()
+        self.neck.order = None
+        self.neck.early = False
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            self.heed()
+            if reason := self.status():
+                raise RuntimeError(f"Scan ended: {reason}")
+            self.see(time.monotonic(), pose, still=False)
+            if self.room.tracked and len(self.room.frames) >= 3:
+                self.neck.end = self.room.pose.copy()
+                return
+        raise RuntimeError("Pitch returned toward level, but the existing map could not be located")
+
     def move(self, degrees, axis):
         self.s.call("move_gimbal", direction=(("left", "right"), ("up", "down"))[axis][degrees > 0],
-                    angle=round(abs(degrees) * GAIN, 1), type="relative", speed=60, timeout=4000)
+                    angle=round(abs(degrees) * GAIN, 1), type="relative", speed=90, timeout=4000)
         end = time.monotonic() + .55 + abs(degrees) / 38 + .15
         while time.monotonic() < end:
             time.sleep(.05)
@@ -376,7 +468,7 @@ class Alive:
                 raise RuntimeError(f"Scan ended: {reason}")
             now = time.monotonic()
             moving = self.neck.moving(now)
-            self.see(now, self.neck.expected(now), False)
+            faces, _ = self.see(now, self.neck.expected(now), False)
             if moving:
                 last, unknown = None, None
                 continue
@@ -390,10 +482,13 @@ class Alive:
             settled = last is not None and np.linalg.norm(self.room.pose - last) < 1
             last = self.room.pose.copy()
             if settled:
-                self.see(now, last, True)
-                if self.room.tracked and min(np.linalg.norm(k.pose - self.room.pose) for k in self.room.frames) > 8:
-                    self.room.adopt(self.frame)     # recognised, but too weakly to be kept by itself. The next step needs it
-                if self.neck.aim(target, now, dead=2.5):
+                # The second stable frame already has a pose and extracted features.
+                boxes = [face[:4] for face in faces]
+                if min(np.linalg.norm(k.pose - last) for k in self.room.frames) > 8:
+                    self.room.adopt(self.frame, boxes)
+                if self.things and self.room.tracked:
+                    self.things.offer(self.frame, last, self.room.focal, now, boxes, self.sharp)
+                if self.neck.aim(target, time.monotonic(), dead=2.5, scanning=True):
                     return
                 last = None
         r = self.room
@@ -502,6 +597,8 @@ class Alive:
         time.sleep(.15)                 # the picture trails the head
 
     def zoom_lands(self, timeout=5):
+        if self.direct_capture:
+            return False
         began = time.monotonic()
         while time.monotonic() - began < timeout:
             if self.lens > 0 and self.lens_sure and self.lens_at > began and time.monotonic() - self.lens_at > LENS + .25:
@@ -567,10 +664,12 @@ class Alive:
             return self.picture("There was no single picture to aim by. Here is one.")
         x, y = (float(np.clip(float(args.get(k, .5)), 0, 1)) for k in ("x", "y"))
         at = self.neck.within(bearing((x * 640, y * 360), *self.shot))
-        if args.get("zoom") is True:
+        if args.get("zoom") is True and not self.direct_capture:
             self.events.put(("closer", at, time.monotonic(), 0))
             return self.picture("Centred it and zoomed in." if self.zoom_lands() else "The zoom did not land.")
         self.gaze(at)
+        if args.get("zoom") is True:
+            return self.picture("Centred it. Zoom is unavailable in direct capture mode.")
         return self.picture("Centred it.")
 
     def carry_out(self, name, args):
@@ -592,6 +691,8 @@ class Alive:
                 self.arrive()
                 return self.picture("Looking at them.")
             if word in {"this", "that", "it"}:
+                if self.direct_capture:
+                    return self.picture("Zoom is unavailable in direct capture mode. Here is the current view.")
                 do("closer", None)
                 return self.picture("Zoomed in on what they hold up." if self.zoom_lands() else "The zoom did not land.")
             if any(k in word or word in k for k in self.room.places):
@@ -603,6 +704,9 @@ class Alive:
             thing = self.things.find(word, self.room.pose) if self.things else None
             if thing is None:
                 return self.picture(f"{word} is not on the map, so the head did not move. That does not mean it is not here. If it is in this picture, aim at it. Else look around for it.")
+            if self.direct_capture:
+                self.gaze(thing.at)
+                return self.picture(f"Looking at the {thing.name}. Zoom is unavailable in direct capture mode.")
             self.events.put(("inspect", thing, time.monotonic(), 0))
             return self.picture(f"Zoomed in on the {thing.name}." if self.zoom_lands() else "The zoom did not land.")
         if name == "map":
@@ -623,6 +727,8 @@ class Alive:
             do("remember", value[:20])
             return f"Remembered this spot as {value[:20]}."
         if name == "zoom_out":
+            if self.direct_capture:
+                return self.picture("Direct capture uses a fixed view; zoom is unavailable.")
             do(name, None)
             end = time.monotonic() + 3
             time.sleep(.3)
@@ -678,6 +784,9 @@ class Alive:
         thing = self.things.find(target, self.room.pose) if self.things else None
         if thing is None:
             return self.missing(target)
+        if self.direct_capture:
+            self.gaze(thing.at)
+            return f"Looked at the {thing.name} without zooming in."
         self.events.put(("inspect", thing, time.monotonic(), 0))
         saw = self.close_up(f"Describe the {target} in the middle of this picture in a few words: kind and colour.", asked=True)
         return f"You found the {thing.name} and zoomed in on it." + (f" Up close: {saw}" if saw else "")
@@ -738,10 +847,49 @@ class Alive:
                     self.brain.sleep(now)
             elif kind == "panel" and value[0] == "character":
                 self.cast(value[1], now)
+            elif kind == "panel" and value[0] == "dance":
+                if self.gate not in (None, "taken over") or self.leaving or self.held:
+                    continue
+                if self.status() not in (None, "taken over"):
+                    continue
+                try:
+                    self.s.command("set_ai_tracking", enabled=False)
+                    self.s.ensure_manual()
+                except (RuntimeError, TimeoutError) as error:
+                    self.brain.note(now, f"Dance not started: {error}")
+                    continue
+                if self.gate == "taken over":
+                    self.leave(now)
+                self.brain.obey("dance", None, now)
+                self.panel_dance_steps = self.brain.steps
+                self.on_target = False
+            elif kind == "panel" and value[0] == "gimbal":
+                if self.gate not in (None, "taken over") or self.leaving or self.held:
+                    continue
+                direction, _, speed = (value[1] or "").partition(":")
+                try:
+                    if direction == "stop":
+                        self.s.call("stop_move_gimbal")
+                    elif direction in {"up", "down", "left", "right"} and speed in {"step", "10", "20", "60"} and (speed == "step" or now - start < .6):
+                        self.s.ensure_manual()
+                        if self.gate == "taken over":
+                            self.gate = None
+                            self.room.tracked = False
+                            if self.ears and not self.mic_off:
+                                self.ears.enabled.set()
+                        if not self.brain.frozen:
+                            self.brain.obey("stop", None, now)
+                        self.neck.early, self.neck.order = False, None
+                        if speed == "step":
+                            self.s.call("move_gimbal", direction=direction, type="relative", angle=4, speed=20 if direction in ("left", "right") else 10, timeout=4000)
+                        else:
+                            self.s.call("start_move_gimbal", direction=direction, speed=int(speed), time=-1)
+                except (RuntimeError, TimeoutError) as error:
+                    self.brain.note(now, f"Manual control: {error}")
             elif kind == "panel" and value[0] in {"voice", "mic"}:
                 self.toggle(*value, now)
             elif kind == "panel":
-                if value[0] == "zoom_out" and self.lens_sure:   # asked by hand: never assume it is wide already
+                if value[0] == "zoom_out" and self.lens_sure and not self.direct_capture:
                     self.lens, self.lens_sure, self.lens_at = 0, False, now - LENS
                 self.change(self.brain.obey(*value, now) if value[0] in MODES or not self.gate else None, now)
             elif self.gate:
@@ -854,8 +1002,8 @@ class Alive:
 
     def tick(self):
         now = time.monotonic()
-        gate = self.status()
         self.handle(now)
+        gate = self.status()
         if self.leaving and (self.gate or not self.brain.playing or now - self.brain.asleep_at > 14):
             self.stopping.set()
             return
@@ -900,7 +1048,18 @@ class Alive:
             self.sure_at = now
             return
         self.moved_base(now, moving)
-        target = self.steady(now, moving, self.brain.tick(now, self.on_target, arrived))
+        panel_dance = self.brain.playing == "dance" and self.panel_dance_steps is self.brain.steps
+        final_beat = panel_dance and not self.brain.steps and self.brain.current is not None
+        target = self.brain.tick(now, self.on_target, arrived)
+        if final_beat and self.on_target and self.brain.playing != "dance":
+            self.panel_dance_steps = None
+            self.on_target = False
+            try:
+                self.s.command("set_ai_tracking", enabled=True)
+            except (RuntimeError, TimeoutError) as error:
+                self.brain.note(now, f"Could not enable tracking after Dance: {error}")
+            return
+        target = self.steady(now, moving, target)
         self.gesture_cue(now)
         self.on_target = False
         if self.lens_sure:
@@ -912,8 +1071,11 @@ class Alive:
             self.neck.slow = bool(self.brain.playing and self.brain.current and self.brain.current.slow)
             # A hold starts once the pose reads. The small second-axis trim overlaps it.
             # A close-up has to be centred first, the head cannot trim while zoomed.
-            near = self.neck.reads_as(target, now) and not self.brain.zoom_next
-            self.on_target = self.neck.aim(target, now, dead=4 if self.brain.zoom_next else 2) or near
+            zoom_next = not self.direct_capture and self.brain.zoom_next
+            near = self.neck.reads_as(target, now) and not zoom_next
+            dancing = self.brain.playing == "dance"
+            self.on_target = self.neck.aim(target, now, dead=4 if zoom_next else 2,
+                                           speed=81 if dancing else None, dance=dancing) or near
         if self.recorder.on:
             b = self.brain
             self.recorder.add("state", now, dict(
@@ -935,6 +1097,8 @@ class Alive:
 
     def steady(self, now, moving, target):
         """Lost means no acting. Go home once, the best known view, then hold still."""
+        if self.brain.frozen:
+            return None
         if self.room.tracked or self.brain.asleep or self.people.visible(now):     # whoever it looks at is bearing enough
             self.sure_at, self.retreated = now, False
             return target
@@ -952,14 +1116,15 @@ class Alive:
         if moving or self.retreated:
             return None
         self.retreated = True
-        self.lens_sure, self.lens_at = False, now - LENS   # maybe the zoom is not what we think
+        if not self.direct_capture:
+            self.lens_sure, self.lens_at = False, now - LENS   # maybe the zoom is not what we think
         self.brain.avoid.append(float(self.room.pose[0]))
         self.brain.note(now, "lost its bearings, going home")
         return np.array(self.room.places["home"], float)
 
     def moved_base(self, now, moving):
         """Plenty of texture, nothing familiar: somebody moved us. Learn the new view."""
-        if self.zoomed(now) or self.brain.asleep:
+        if self.zoomed(now) or self.brain.asleep or self.brain.frozen:
             return
         if self.room.tracked or moving or self.room.points < 80:
             self.lost_since = None if self.room.tracked else self.lost_since
@@ -972,6 +1137,8 @@ class Alive:
             return
         if now - self.lost_since > 6:
             self.lost_since = None
+            self.prepare_map_view()
+            self.brain.cancel()
             self.brain.note(now, "nothing looks familiar, starting a new map")
             self.room.reset()
             self.panorama.__init__()
@@ -990,18 +1157,25 @@ class Alive:
             self.things.describe = self.eyes.ask
         if self.wake_word:
             self.wake_word.prepare()
-        zoom = self.s.call("get_camera_settings")["zoom_level"]
-        self.lens = -1                 # unknown, so ask for wide and wait until it is
-        self.set_lens(0, time.monotonic())
-        for _ in range(12):
-            time.sleep(LENS + .05)
-            self.check_lens(time.monotonic())
-            if self.lens_sure:
-                break
+        if not self.direct_capture:
+            zoom = self.s.call("get_camera_settings")["zoom_level"]
         try:
-            if not self.lens_sure:
-                raise RuntimeError("The camera does not zoom out")
-            self.wake()
+            scan_stopped = False
+            try:
+                self.wake()
+            except ScanCancelled:
+                if self.leaving:
+                    raise
+                scan_stopped = True
+                self.homing_at = self.neck.order = None
+                self.neck.early = False
+                self.neck.busy_until = 0.
+                self.neck.end = self.room.pose.copy()
+                if self.brain is None:
+                    self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
+                    self.brain.things = self.things
+                    self.brain.remark = self.remark
+                self.ready = True
             if self.settings.get("mode", "spontaneous") != "spontaneous":
                 self.change(self.settings["mode"], time.monotonic())
             for what in ("mic", "voice"):
@@ -1011,7 +1185,9 @@ class Alive:
             for thread in (self.ears, self.mouth):
                 if thread:
                     thread.start()
-            if not self.options["reel"]:
+            if scan_stopped:
+                self.brain.obey("stop", None, time.monotonic())
+            elif not self.options["reel"]:
                 self.brain.play("nod", time.monotonic())
                 self.cued = "nod"
                 if self.sounds and not self.held:
@@ -1035,9 +1211,9 @@ class Alive:
                 self.tuck_in()
             elif self.ready and self.brain.asleep and self.gate is None:
                 self.s.call("move_gimbal", direction="up", angle=round(float(np.clip(self.neck.end[1] * GAIN, 1, 40)), 1),
-                            type="relative", speed=60, timeout=4000)
+                            type="relative", speed=30, timeout=4000)
                 time.sleep(1.2)
-            if self.gate != "disconnected":
+            if not self.direct_capture and self.gate != "disconnected":
                 self.set_lens(zoom, time.monotonic())
 
     def bounds(self):
@@ -1061,6 +1237,7 @@ class Alive:
         if b is None:
             return dict(mode="waiting for your call to end" if self.call or self.held else "waking up", boot=self.boot)
         return dict(
+            manual_ready=self.ready and self.gate in (None, "taken over") and not (self.leaving or self.held or b.asleep),
             boot=self.boot, style={None: b.style, "meeting": "meeting"}.get(self.gate, ""), bounds=self.bounds().tolist(),
             mode=self.gate or ("learning the room" if not self.ready else "asleep" if b.asleep and not b.playing else "frozen" if b.frozen else
                                f"reel: {b.stage}" if b.reel else b.playing or "watching"),
@@ -1098,15 +1275,25 @@ def main(args):
     if not args.no_panel:
         from .panel import serve
         print("Panel ·", serve(stage, args.port), flush=True)
+    run_stage(args, stage)
+
+
+def run_stage(args, stage):
     while not stage.quit.is_set():
         if not stage.on.wait(.3):
             continue
         stage.reason = ""
         try:
             with Studio() as studio:
-                stage.ready(studio)
+                stage.ready(studio, opening_stream=not args.no_panel)
                 if not stage.quit.is_set():
-                    perform(args, studio, stage)
+                    if args.no_panel:
+                        perform(args, studio, stage)
+                    else:
+                        with studio.panel_stream():
+                            perform(args, studio, stage)
+        except ScanCancelled as error:
+            stage.reason = str(error)
         except Exception as error:
             if args.no_panel:
                 raise
@@ -1142,10 +1329,10 @@ class Stage:
         on = self.on.is_set()
         return dict(boot=self.boot, power="starting" if on else "off", mode="waking up" if on else "off", reason=self.reason)
 
-    def ready(self, studio):
+    def ready(self, studio, *, opening_stream=False):
         for left in range(20, -1, -1):          # Studio's status flickers after a reconnect
             try:
-                return check(studio.call("get_device_status"))
+                return check(studio.call("get_device_status"), direct=studio.direct_capture or opening_stream)
             except RuntimeError as error:
                 if not left:
                     raise

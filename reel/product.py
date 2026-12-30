@@ -12,7 +12,8 @@ from skimage.measure import marching_cubes
 
 U = .079 / 830
 AXIS = Vector((95, 0, 655)) * U          # where the head tilts, above the bottom
-FONT = "/System/Library/Fonts/Supplemental/Futura.ttc"
+FONT = ("C:/Windows/Fonts/arial.ttf" if __import__("os").name == "nt"
+        else "/System/Library/Fonts/Supplemental/Futura.ttc")
 
 
 def link(name, mesh, material, parent=None, loc=(0, 0, 0)):

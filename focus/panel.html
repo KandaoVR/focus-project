@@ -42,20 +42,32 @@ textarea{grid-column:1/-1;font:inherit;color:var(--ink);background:var(--bg);bor
 #power{margin-left:12px}body.off #power{background:var(--lime);border:0;color:#14230a;font-weight:600}body.off :is(#view,#map-card,#talk,#right){opacity:.25;pointer-events:none}
 @media(max-width:900px){body{height:auto;grid-template:none/minmax(0,1fr)}#mid{order:-1;container-type:inline-size}#face{flex:none;height:220px}#room{width:100%}header{order:-2}#talk{height:320px;flex:none}}
 @media(max-height:760px){label.m small{display:none}label.m{padding:6px 12px}.b{padding:5px 8px}}
+#pad{width:108px;height:108px;margin:auto;border:1px solid #52666a;border-radius:50%;background:#283539;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);place-items:center;touch-action:none;user-select:none}
+#pad button{background:none;color:#a4b7bb;border:0;font-size:16px;cursor:pointer;width:100%;height:100%}
+#pad button:active{color:var(--lime)}
+#pad [data-dir=up]{grid-area:1/2}#pad [data-dir=left]{grid-area:2/1}#pad [data-dir=right]{grid-area:2/3}#pad [data-dir=down]{grid-area:3/2}
+#knob{grid-area:2/2;width:25px;height:25px;border-radius:50%;background:#9babad;cursor:grab}
+#pad[inert]{opacity:.45}
 </style>
-<header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span><button id="power" class="b">Turn off</button></header>
+<header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span><button id="power" class="b" hidden>Turn on</button></header>
 <div class="col"><section class="card" id="view"><img id="cam" alt="What Focus sees"><canvas id="over" width="640" height="360"></canvas></section>
 <section class="card" id="talk"><ul id="log"></ul><div id="ear"><span id="ears"></span><meter id="mic" min="0" max="3000" aria-label="Microphone level"></meter></div></section></div>
 <div class="col" id="mid"><section class="card" id="face"><canvas id="f" role="img" aria-label="Focus's face"></canvas><a href="/face" target="focus-face">Full screen ↗</a></section><section class="card" id="map-card"><div id="cap"><h2>Room map</h2><span>Click a box and it goes to look</span><span id="track" role="status"></span></div>
 <div id="stage"><div id="room"><img id="map" alt="Stitched panorama of the room with the live view inside"><div id="boxes"></div><div id="pins"></div></div></div></section></div>
-<div class="col" id="right"><fieldset id="modes"><legend><h2>Mode</h2></legend></fieldset>
+<div class="col" id="right"><section><h2>Gimbal</h2><div id="pad" inert>
+<button data-dir="up" aria-label="Tilt up">▲</button><button data-dir="left" aria-label="Pan left">◀</button>
+<span id="knob" title="Drag for faster movement"></span>
+<button data-dir="right" aria-label="Pan right">▶</button><button data-dir="down" aria-label="Tilt down">▼</button>
+</div></section><fieldset id="modes"><legend><h2>Mode</h2></legend></fieldset>
 <fieldset id="cast"><legend><h2>Sounds like</h2></legend></fieldset><div id="mutes"><button id="voice" class="b"></button><button id="micb" class="b"></button></div><button id="stop" class="b">Stop moving</button><section><h2>Ask it to</h2><div id="acts"></div></section>
 <section class="card" id="fb"><button id="rec" class="b"><i></i>Record feedback</button><span id="fbs" role="status"></span>
 <div id="fbo" hidden><textarea id="note" rows="2" maxlength="3000" placeholder="What felt off? Or just say it" aria-label="Feedback note"></textarea><button id="send" class="b">Send</button><button id="drop" class="b">Cancel</button></div></section></div>
 <script type="module">
 import{Face}from'/face.js'
 const $=id=>document.getElementById(id),C={lime:'#b9ff5a',coral:'#ff8d62',dim:'#93aeb0'}
-const act=(name,arg)=>fetch('/do',{method:'POST',body:JSON.stringify({name,arg})})
+const act=(name,arg)=>fetch('/do',{method:'POST',keepalive:name==='gimbal'&&arg==='stop',body:JSON.stringify({name,arg})})
+import {bindGimbal} from '/gimbal.js'
+const pad=$('pad'), {releasePad}=bindGimbal(pad,$('knob'),act)
 let picked=0
 for(const[n,t,d]of[['spontaneous','Spontaneous','Listens, chats and plays'],['focus','Focus','Follows you, speaks when called'],['meeting','Meeting','Off duty, mic off']]){
  const l=document.createElement('label');l.className='m';l.innerHTML=`<input type="radio" name="m" value="${n}"><b>${t}</b><small>${d}</small>`;l.firstChild.onchange=()=>{picked=Date.now();act(n)};$('modes').append(l)}
@@ -91,11 +103,73 @@ function draw(s){
  $('track').textContent=s.tracked?'Knows where it is':'Lost for a moment, searching';$('track').style.color=s.tracked?C.lime:C.coral}
 let boot,logged
 const face=new Face($('f'))
-async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s.boot!==boot)return location.reload();boot=s.boot;face.feed(s);$('mode').textContent={'taken over':'Studio has the camera. Pick a mode to hand it back',private:'Privacy mode is on',disconnected:'Camera disconnected','preview off':'Turn on the preview in Focus Studio',off:s.reason?'Off · '+s.reason:'Off. It cannot hear you, press Turn on',hm:'yes?',yawn:'falling asleep',wakes:'waking up',asleep:s.wakes?'asleep · say “hey Focus” or “wake up”':'asleep · press Wake up',inspect:'having a closer look'}[s.mode]||s.mode;document.body.classList.toggle('off',s.power!=='on');const p=$('power'),to=s.power==='off'?'on':'off';p.dataset.to=to;p.hidden=s.power==='starting';p.textContent=to==='on'?'Turn on':'Turn off';nap.textContent=s.mode==='asleep'||s.mode==='yawn'?'Wake up':'Sleep';if(!s.pose)$('stats').textContent='';if(s.pose){
- $('stats').textContent=`${s.mood} · zoom ${s.zoom}x · ${s.things.length} things · ${s.fps.toFixed(0)} fps`
+const camera=$('cam'),map=$('map')
+let previewSession=null
+async function showPreview(session){
+ while(!session.signal.aborted){
+  let delay=40
+  try{
+   const response=await fetch('/frame.jpg',{cache:'no-store',signal:session.signal})
+   if(response.status===204||!response.ok)throw new Error('Frame unavailable')
+   const url=URL.createObjectURL(await response.blob())
+   try{
+    const next=new Image()
+    next.src=url
+    await next.decode()
+    if(session.signal.aborted)return
+    const previous=camera.getAttribute('src')
+    camera.src=url
+    if(previous)URL.revokeObjectURL(previous)
+   }finally{
+    if(camera.getAttribute('src')!==url)URL.revokeObjectURL(url)
+   }
+  }catch{
+   if(session.signal.aborted)return
+   delay=250
+  }
+  await new Promise(resolve=>setTimeout(resolve,delay))
+ }
+}
+function setStream(active){
+ if(active===Boolean(previewSession))return
+ if(active){
+  previewSession=new AbortController()
+  showPreview(previewSession)
+ }else{
+  previewSession.abort()
+  previewSession=null
+  const previous=camera.getAttribute('src')
+  camera.removeAttribute('src')
+  if(previous)URL.revokeObjectURL(previous)
+ }
+}
+
+async function refreshMap(){
+ try{
+  const response=await fetch('/map.jpg')
+  if(response.status===204){
+   const previous=map.getAttribute('src')
+   map.removeAttribute('src')
+   if(previous)URL.revokeObjectURL(previous)
+  }else if(response.ok){
+   const url=URL.createObjectURL(await response.blob())
+   const previous=map.getAttribute('src')
+   map.src=url
+   if(previous)URL.revokeObjectURL(previous)
+  }
+ }catch{
+  // Keep the last complete map if a request fails.
+ }finally{
+  setTimeout(refreshMap,250)
+ }
+}
+
+async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s.boot!==boot)return location.reload();boot=s.boot;pad.inert=!s.manual_ready;if(pad.inert)releasePad();setStream(s.power==='on');face.feed(s);$('mode').textContent={'taken over':'Studio has the camera. Pick a mode to hand it back',private:'Privacy mode is on',disconnected:'Camera disconnected','preview off':'Turn on the preview in Focus Studio',off:s.reason?'Off · '+s.reason:'Off. Press Turn on to start.',hm:'yes?',yawn:'falling asleep',wakes:'waking up',asleep:s.wakes?'asleep · say “hey Focus” or “wake up”':'asleep · press Wake up',inspect:'having a closer look'}[s.mode]||s.mode;document.body.classList.toggle('off',s.power!=='on');const p=$('power'),to=s.power==='off'?'on':'off';p.dataset.to=to;p.hidden=s.power==='starting';p.textContent=to==='on'?'Turn on':'Turn off';nap.textContent=s.mode==='asleep'||s.mode==='yawn'?'Wake up':'Sleep';if(!s.pose)$('stats').textContent='';if(s.pose){
+ $('stats').textContent=`${s.mood} · zoom ${s.zoom}x · ${s.things.length} things · ${s.fps.toFixed(0)} processing fps`
  if(Date.now()-picked>1500){for(const m of document.querySelectorAll('[name=m]'))m.checked=m.value===s.style;$('cast').hidden=!s.character;for(const c of document.querySelectorAll('[name=c]'))c.checked=c.value===s.character}
  const text=s.log.map(l=>l[1]).join('\n');if(text!==logged){logged=text;$('log').replaceChildren(...s.log.map(([,x])=>{const l=document.createElement('li'),m=x.match(/^(you|says|hears [^:]*): (.*)$/s);l.textContent=m?m[2]:x;if(m)l.className=m[1]==='says'?'focus':'you';return l}));$('log').scrollTop=1e6}
  $('ears').textContent=s.speaking?'Speaking':s.ears==='off'?'Microphone off':s.hearing||{listening:'Listening',asleep:'Listening on this Mac only',hearing:'Hearing you',connecting:'Connecting'}[s.ears]||s.ears;$('mic').value=s.mic;mute('voice',s.muted,'Mute voice','Unmute voice');mute('micb',s.mic_off,'Mute mic','Unmute mic');rec(s.recording,s.style==='meeting');draw(s)}
- const i=new Image;i.onload=()=>$('cam').src=i.src;i.src='/frame.jpg?'+Date.now();const m=new Image;m.onload=()=>$('map').src=m.src;m.src='/map.jpg?'+Date.now()}catch{face.set('asleep');$('mode').textContent='not running'}setTimeout(tick,120)}
+ }catch{setStream(false);face.set('asleep');$('mode').textContent='not running'}setTimeout(tick,120)}
 tick()
+refreshMap()
 </script></html>

@@ -6,6 +6,7 @@ LATENCY = .33  # command to visible motion, measured. Holds are what a viewer se
 
 
 TOP = 45.      # how far up it may look. Its own stop may come first
+SCAN_DOWN = 30
 CREEP = 10.    # degrees a second when it sneaks
 STEP = .16     # seconds between the small steps of a creep, short enough to blend
 
@@ -21,7 +22,7 @@ def travel_time(degrees, axis=0, slow=False):
 class Neck:
     """Closed-loop pointing. The map says where we are, the motor only takes orders."""
 
-    def __init__(self, studio, room, reach=(60, 22)):
+    def __init__(self, studio, room, reach=(75, 22)):
         self.studio, self.room, self.reach = studio, room, np.array(reach, float)
         self.busy_until = self.began = 0.
         self.start = self.end = np.zeros(2)
@@ -94,11 +95,12 @@ class Neck:
         done = np.clip((now - self.began - LATENCY - .08) / travel_time(way[axis], axis, self.slow), 0, 1)
         return self.start + way * done ** (2.2 if axis else 1.4)   # it eases in and stops hard
 
-    def aim(self, target, now, dead=2.):
+    def aim(self, target, now, dead=2., *, scanning=False, speed=None, dance=False):
         """One axis per command, larger error first. True once on target."""
         if self.moving(now):
             return False
-        goal, target = target, self.within(target)
+        goal = target
+        target = np.clip(target, (-120, -60), (120, SCAN_DOWN)) if scanning else self.within(target)
         self.judge(now)
         if max(self.misses) >= 2 and now > self.retry_at:
             self.misses = [min(m, 1) for m in self.misses]
@@ -108,14 +110,18 @@ class Neck:
         axis = int(abs(error[1]) > abs(error[0]))
         if abs(error[axis]) <= dead:
             return True
-        # ponytail: cap one step at 45 degrees so vision checks long trips on the way
+        # A dance sweep crosses up to 56 degrees in one beat.
         sneak = self.slow and axis == 0     # the pan motor knows one speed, so a creep is many small steps
-        most = CREEP * STEP if sneak else 45
+        most = 60 if dance and axis == 0 else 45
+        if sneak:
+            most = CREEP * STEP
         degrees = float(np.clip(error[axis], -most, most))
         way = (("left", "right"), ("up", "down"))[axis][degrees > 0]
         try:
+            if speed is None:
+                speed = 30 if self.slow else 100 if self.quick else 50
             self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
-                             type="relative", speed=60 if self.slow else 100, timeout=4000)
+                             type="relative", speed=speed, timeout=4000)
             self.refused = 0
         except RuntimeError:            # Studio says no now and then. One no must not end the show
             self.refused += 1
@@ -128,7 +134,8 @@ class Neck:
         # Studio moves one axis at a time and a new order replaces the last, measured six ways. So a diagonal is
         # two moves, and the second is sent early enough to bite just as the first one ends.
         diagonal = abs(error[1-axis]) > max(dead, 4) and abs(error[axis]) <= most and not self.slow
-        self.start, self.early = here.copy(), diagonal or axis == 0 and (self.quick or sneak)
+        self.start = here.copy()
+        self.early = diagonal or (self.quick and (axis == 0 or dance)) or (axis == 0 and sneak)
         self.last = None
         self.end = self.start.copy()
         self.end[axis] += degrees
