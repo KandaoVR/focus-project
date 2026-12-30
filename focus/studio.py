@@ -214,20 +214,11 @@ class Studio:
         check(status, direct=True)
         if status["current_mode"] == "manual":
             return
-        temporary = self.direct_capture and not status["preview_enabled"]
-        if not status["preview_enabled"]:
-            if self.capture is not None:
-                self.pause_capture()
-            self._set_preview(True)
-        try:
-            self.command("set_control_mode", mode="manual")
-        finally:
-            if temporary:
-                self._set_preview(False)
+        self.command("set_control_mode", mode="manual")
 
-    def guard(self):
+    def guard(self, *, motor_only=False):
         status = self.call("get_device_status")
-        check(status, direct=self.direct_capture)
+        check(status, direct=motor_only or self.direct_capture)
         if status["current_mode"] != "manual" or status["device_id"] != self.device:
             raise RuntimeError("Control changed during take")
         return status
@@ -268,9 +259,9 @@ class Studio:
             self._set_preview(False)
 
     @contextmanager
-    def take(self):
+    def take(self, *, motor_only=False):
         status = self.call("get_device_status")
-        check(status, direct=self.direct_capture)
+        check(status, direct=motor_only or self.direct_capture)
         self.device = status["device_id"]
         if not self.device:
             raise RuntimeError("No camera ID")
@@ -279,19 +270,8 @@ class Studio:
         restore_tracking = isinstance(tracking, dict) and tracking.get("enabled") is True
         if status["current_mode"] == "ai_tracking" and not restore_tracking:
             raise RuntimeError("Tracking settings unavailable. Switch Focus Studio to manual mode and retry.")
-        temporary_preview = self.direct_capture and restore_tracking and not status["preview_enabled"]
-        try:
-            if temporary_preview:
-                # Studio requires preview for mode changes, even when frames come from USB.
-                self._set_preview(True)
-            with self._manual_take(tracking if restore_tracking else None):
-                yield self
-        finally:
-            if temporary_preview:
-                try:
-                    self._set_preview(False)
-                except (RuntimeError, TimeoutError) as error:
-                    print(f"Could not restore Studio preview: {error}", flush=True)
+        with self._manual_take(tracking if restore_tracking else None, motor_only=motor_only):
+            yield self
         after = self.call("get_camera_settings")
         keys = ("ai_tracking", "control_mode", "preview_enabled", "zoom_level",
                 "resolution", "fps", "virtual_camera_enabled")
@@ -299,11 +279,11 @@ class Studio:
         print("Studio settings changed: " + ", ".join(changed) if changed else "Settings unchanged: True")
 
     @contextmanager
-    def _manual_take(self, tracking):
+    def _manual_take(self, tracking, *, motor_only=False):
         try:
             if tracking is not None:
                 self.command("set_control_mode", mode="manual")
-            self.guard()
+            self.guard(motor_only=motor_only)
             yield self
         finally:
             self.pause_capture()

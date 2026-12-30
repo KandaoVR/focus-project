@@ -594,7 +594,7 @@ class ScanTake(_Simulated):
         app.see = press
         with self.assertRaisesRegex(RuntimeError, "Stopped"):
             app.wake()
-        self.assertLess(len(self.moves()), 3)
+        self.assertLessEqual(len(self.moves()), 5)
         self.assertEqual(app.settings, {"mic": "off"})
 
     def downs(self):
@@ -633,7 +633,7 @@ class ScanTake(_Simulated):
         self.studio.raw = busy
         app.wake()
         self.assertTrue(app.ready)
-        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 1)
+        self.assertEqual(sum(m["direction"] == "left" and m["angle"] == 270 for m in self.moves()), 1)
         np.testing.assert_allclose(self.studio.pose(self.now + 3), [0, 0], atol=4)
         self.step(app, 5)
 
@@ -642,7 +642,7 @@ class ScanTake(_Simulated):
         self.studio.raw = lambda *a, **k: (self.studio.frame_time(), DARK)[1]
         with self.assertRaisesRegex(RuntimeError, "Could not see"):
             app.wake()
-        self.assertEqual([n for _, n, _ in self.studio.log].count("reset_gimbal"), 2)
+        self.assertEqual(sum(m["direction"] == "left" and m["angle"] == 270 for m in self.moves()), 2)
 
     def test_looks_up_at_the_sky_and_comes_back(self):
         app, _ = self.app()
@@ -723,8 +723,8 @@ class ScanTake(_Simulated):
         self.studio.log.clear()
         app.brain.wake_up(self.now)
         self.step(app, 1.5)
-        self.assertEqual([n for _, n, _ in self.studio.log if "gimbal" in n], ["reset_gimbal"])
-        self.step(app, 13)
+        self.assertEqual([(m["direction"], m["angle"]) for m in self.moves()], [("left", 270)])
+        self.step(app, 22)
         self.assertIsNone(app.homing_at)
         self.assertTrue(self.moves())                       # then it looks around
         self.assertLess(abs(self.studio.pose()[1]), 12)
@@ -745,6 +745,19 @@ class ScanTake(_Simulated):
 
 
 class ButtonTake(_Simulated):
+    def test_panel_dance_suspends_tracking_until_last_beat(self):
+        app, _ = self.app()
+        self.studio.log.clear()
+        self.studio.ensure_manual = lambda: self.studio.command("set_control_mode", mode="manual")
+        app.events.put(("panel", ("dance", None), self.now, 0))
+        self.step(app, 20)
+        commands = [(name, args) for _, name, args in self.studio.log
+                    if name in ("move_gimbal", "set_ai_tracking")]
+        tracking = [(i, args["enabled"]) for i, (name, args) in enumerate(commands)
+                    if name == "set_ai_tracking"]
+        self.assertEqual(tracking, [(0, False), (len(commands)-1, True)])
+        self.assertGreater(len(commands), 2)
+
     def test_silent_and_wide_in_a_call(self):
         app, _ = self.app()
         app.mouth = type("Mouth", (), dict(silent=False, busy=False, speak=True, hush=lambda s: None,
@@ -839,6 +852,13 @@ class NeckTests(unittest.TestCase):
         self.assertFalse(n.lost_order(n.began + .4))            # too early to tell
         self.assertTrue(n.aim(np.array([16., 0]), n.began + .8))    # never left, so that order was lost and it is there already
         self.assertEqual(len(self.orders), 2)
+
+    def test_dance_crosses_the_full_horizontal_sweep_in_one_command(self):
+        self.room.pose = np.array([-28., 0.])
+        self.neck.quick = True
+        self.neck.aim(np.array([28., 0.]), 0., dance=True, speed=81)
+        self.assertEqual(self.orders[0]["angle"], round(56 * GAIN, 1))
+        np.testing.assert_allclose(self.neck.end, [28., 0.])
 
     def test_a_diagonal_has_no_pause_in_the_middle(self):
         n = self.neck

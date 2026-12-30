@@ -95,7 +95,7 @@ class Neck:
         done = np.clip((now - self.began - LATENCY - .08) / travel_time(way[axis], axis, self.slow), 0, 1)
         return self.start + way * done ** (2.2 if axis else 1.4)   # it eases in and stops hard
 
-    def aim(self, target, now, dead=2., *, scanning=False, speed=None, link_tilt=False):
+    def aim(self, target, now, dead=2., *, scanning=False, speed=None, dance=False):
         """One axis per command, larger error first. True once on target."""
         if self.moving(now):
             return False
@@ -110,14 +110,16 @@ class Neck:
         axis = int(abs(error[1]) > abs(error[0]))
         if abs(error[axis]) <= dead:
             return True
-        # ponytail: cap one step at 45 degrees so vision checks long trips on the way
+        # A dance sweep crosses up to 56 degrees in one beat.
         sneak = self.slow and axis == 0     # the pan motor knows one speed, so a creep is many small steps
-        most = CREEP * STEP if sneak else 45
+        most = 60 if dance and axis == 0 else 45
+        if sneak:
+            most = CREEP * STEP
         degrees = float(np.clip(error[axis], -most, most))
         way = (("left", "right"), ("up", "down"))[axis][degrees > 0]
         try:
             if speed is None:
-                speed = 30 if self.slow else 100 if self.quick else 80
+                speed = 30 if self.slow else 100 if self.quick else 50
             self.studio.call("move_gimbal", direction=way, angle=round(abs(degrees) * GAIN, 1),
                              type="relative", speed=speed, timeout=4000)
             self.refused = 0
@@ -133,7 +135,7 @@ class Neck:
         # two moves, and the second is sent early enough to bite just as the first one ends.
         diagonal = abs(error[1-axis]) > max(dead, 4) and abs(error[axis]) <= most and not self.slow
         self.start = here.copy()
-        self.early = diagonal or (self.quick and (axis == 0 or link_tilt)) or (axis == 0 and sneak)
+        self.early = diagonal or (self.quick and (axis == 0 or dance)) or (axis == 0 and sneak)
         self.last = None
         self.end = self.start.copy()
         self.end[axis] += degrees

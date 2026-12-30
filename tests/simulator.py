@@ -61,6 +61,9 @@ class FakeStudio:
         distance = np.linalg.norm(self.b - self.a)
         return self.a + (self.b - self.a) * np.clip(t * 42 / max(distance, .01), 0, 1)
 
+    def motor_running(self):
+        return not np.allclose(self.pose(), self.b)
+
     def call(self, name, **args):
         self.log.append((self.clock(), name, args))
         if name == "get_device_status":
@@ -81,7 +84,8 @@ class FakeStudio:
             assert self.mode == "manual"
             self.a = self.pose()
             step = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}[args["direction"]]
-            self.b, self.t = self.a + np.array(step) * args["angle"] / GAIN, self.clock()
+            self.b, self.t = np.clip(self.a + np.array(step) * args["angle"] / GAIN,
+                                     [-140 / GAIN, -90 / GAIN], [130 / GAIN, 90 / GAIN]), self.clock()
         return {}
 
     def command(self, name, **args):

@@ -60,6 +60,25 @@ class DemoTests(unittest.TestCase):
         self.assertFalse(s.command("move_gimbal")["settled"])
         self.assertEqual(s.call.call_count, 2)
 
+    def test_motor_only_session_keeps_preview_closed(self):
+        studio = Studio()
+        status = dict(device_id="example", device_connected=True, privacy_mode_active=False,
+                      is_upgrading=False, is_recording=False, virtual_camera_enabled=False,
+                      preview_enabled=False, current_mode="ai_tracking")
+        settings = {"ai_tracking": {"enabled": True}}
+        studio.call = MagicMock(side_effect=lambda name: status if name == "get_device_status" else settings)
+        def command(name, **args):
+            if name == "set_control_mode":
+                status["current_mode"] = args["mode"]
+        studio.command = MagicMock(side_effect=command)
+        with patch.object(studio, "_set_preview") as preview, patch.object(studio, "_open_capture") as capture:
+            with studio.take(motor_only=True):
+                studio.guard(motor_only=True)
+            status["current_mode"] = "ai_tracking"
+            studio.ensure_manual()
+            preview.assert_not_called()
+            capture.assert_not_called()
+
     def test_direct_capture_reuses_stream_and_restores_preview(self):
         studio = Studio()
         studio.direct_capture = True

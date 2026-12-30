@@ -24,6 +24,7 @@ from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
+from .home import Homing
 from .neck import GAIN, LATENCY, SCAN_DOWN, TOP, Neck, travel_time
 from .panorama import Panorama
 from .people import People
@@ -95,6 +96,7 @@ class Alive:
         self.calls = Calls() if watch_calls and sys.platform == "darwin" else None
         self.options = dict(mischief=mischief, reel=reel)
         self.brain = None
+        self.panel_dance_steps = None
         self.gate, self.gate_at, self.clear_since = None, 0., None
         self.call = None
         self.held = False              # meeting asked for by voice or panel
@@ -140,6 +142,9 @@ class Alive:
 
     def enter(self, gate, now):
         """Go normal. Quiet first, then hand the camera to Studio's own tracking."""
+        if self.homing_at is not None:
+            self.s.call("stop_move_gimbal")
+            self.homing_at = None
         if self.direct_capture:
             self.s.pause_capture()
         self.gate, self.clear_since = gate, None
@@ -313,25 +318,31 @@ class Alive:
                 self.settings["mode"] = name
 
     def home(self, now):
-        """The head may be anywhere, chin down most likely. The camera finds its own centre: a swing through
-        the whole range, up to ten seconds. Interrupting it leaves the head anywhere."""
-        self.s.call("reset_gimbal", reset_zoom=False)
-        self.homing_at, self.calm_since = now, None
-        self.neck.end, self.neck.early, self.neck.misses = np.zeros(2), False, [0, 0]
-        self.neck.busy_until, self.neck.order = now, None
+        self.home_sequence = Homing(self.s, speed=int(os.getenv("FOCUS_HOME_SPEED", "90")))
+        self.homing_at = now
+        self.home_sequence.advance(now)
+        self.neck.early, self.neck.order = False, None
+        self.neck.busy_until = now
+
+    def advance_home(self, now):
+        try:
+            complete = self.home_sequence.advance(now)
+        except Exception:
+            self.s.call("stop_move_gimbal")
+            self.homing_at = None
+            raise
+        if complete:
+            self.homing_at = None
+            self.neck.end, self.neck.misses = np.zeros(2), [0, 0]
+        return complete
 
     def homing(self, now):
-        """After waking, while the camera centres itself. The eyes stay open, the body waits."""
-        pose, before = self.room.pose.copy(), self.calm_pose
-        self.calm_pose = pose
-        if not self.room.tracked or before is None or np.linalg.norm(pose - before) > .6 or now - self.homing_at < 2:
-            self.calm_since = None
-        self.calm_since = self.calm_since or now
-        if self.brain.frozen:
+        if self.brain.frozen or self.leaving:
             self.s.call("stop_move_gimbal")
-        elif now - self.homing_at < 12 and not (self.room.tracked and now - self.calm_since > 2):
+            self.homing_at = None
+            return False
+        if not self.advance_home(now):
             return True
-        self.homing_at = None
         if self.brain.playing == "wakes":       # now the look around
             person = self.brain.person(now)
             self.brain.play("wakes", now, person.at if person else self.room.places["home"])
@@ -341,7 +352,7 @@ class Alive:
         """Off is head down, whatever it was doing."""
         left = float(DOWN - self.neck.end[1])
         if left > 5:
-            self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=80, timeout=4000)
+            self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=90, timeout=4000)
             time.sleep(LATENCY + travel_time(left, 1) + .2)
             self.neck.end = np.array([self.neck.end[0], DOWN])
 
@@ -362,7 +373,13 @@ class Alive:
         self.prepare_map_view()
         self.heed()
         self.home(time.monotonic())
-        time.sleep(2)
+        while not self.advance_home(time.monotonic()):
+            self.heed()
+            if reason := self.status():
+                self.s.call("stop_move_gimbal")
+                self.homing_at = None
+                raise RuntimeError(f"Scan ended: {reason}")
+            self.frame = self.snapshot()
         self.settle(12, 40)
         self.homing_at = None
         if self.leaving:
@@ -435,7 +452,7 @@ class Alive:
 
     def move(self, degrees, axis):
         self.s.call("move_gimbal", direction=(("left", "right"), ("up", "down"))[axis][degrees > 0],
-                    angle=round(abs(degrees) * GAIN, 1), type="relative", speed=80, timeout=4000)
+                    angle=round(abs(degrees) * GAIN, 1), type="relative", speed=90, timeout=4000)
         end = time.monotonic() + .55 + abs(degrees) / 38 + .15
         while time.monotonic() < end:
             time.sleep(.05)
@@ -830,6 +847,22 @@ class Alive:
                     self.brain.sleep(now)
             elif kind == "panel" and value[0] == "character":
                 self.cast(value[1], now)
+            elif kind == "panel" and value[0] == "dance":
+                if self.gate not in (None, "taken over") or self.leaving or self.held:
+                    continue
+                if self.status() not in (None, "taken over"):
+                    continue
+                try:
+                    self.s.command("set_ai_tracking", enabled=False)
+                    self.s.ensure_manual()
+                except (RuntimeError, TimeoutError) as error:
+                    self.brain.note(now, f"Dance not started: {error}")
+                    continue
+                if self.gate == "taken over":
+                    self.leave(now)
+                self.brain.obey("dance", None, now)
+                self.panel_dance_steps = self.brain.steps
+                self.on_target = False
             elif kind == "panel" and value[0] == "gimbal":
                 if self.gate not in (None, "taken over") or self.leaving or self.held:
                     continue
@@ -1015,7 +1048,18 @@ class Alive:
             self.sure_at = now
             return
         self.moved_base(now, moving)
-        target = self.steady(now, moving, self.brain.tick(now, self.on_target, arrived))
+        panel_dance = self.brain.playing == "dance" and self.panel_dance_steps is self.brain.steps
+        final_beat = panel_dance and not self.brain.steps and self.brain.current is not None
+        target = self.brain.tick(now, self.on_target, arrived)
+        if final_beat and self.on_target and self.brain.playing != "dance":
+            self.panel_dance_steps = None
+            self.on_target = False
+            try:
+                self.s.command("set_ai_tracking", enabled=True)
+            except (RuntimeError, TimeoutError) as error:
+                self.brain.note(now, f"Could not enable tracking after Dance: {error}")
+            return
+        target = self.steady(now, moving, target)
         self.gesture_cue(now)
         self.on_target = False
         if self.lens_sure:
@@ -1031,7 +1075,7 @@ class Alive:
             near = self.neck.reads_as(target, now) and not zoom_next
             dancing = self.brain.playing == "dance"
             self.on_target = self.neck.aim(target, now, dead=4 if zoom_next else 2,
-                                           speed=81 if dancing else None, link_tilt=dancing) or near
+                                           speed=81 if dancing else None, dance=dancing) or near
         if self.recorder.on:
             b = self.brain
             self.recorder.add("state", now, dict(
