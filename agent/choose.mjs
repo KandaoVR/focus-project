@@ -35,7 +35,7 @@ dare: look up, then stare right back. Give no dialogue.`,
     tools: [pick],
   },
   streamFn: models.streamSimple.bind(models),
-  getApiKey: () => process.env.OPENAI_API_KEY_9061,
+  getApiKey: () => process.env.OPENAI_API_KEY,
   finishTurn: () => ({ action: "end" }),
 });
 await agent.prompt(JSON.stringify({ event, recent }));

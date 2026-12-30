@@ -15,15 +15,20 @@ set "UV=%~dp0.local\uv-tool\bin\uv.exe"
 set "PYTHON=%~dp0.venv\Scripts\python.exe"
 
 if exist "%UV%" (
-    "%UV%" run python -m focus alive --off %*
+    "%UV%" run --all-extras python -m focus %*
     exit /b %errorlevel%
 )
 
+where uv.exe >nul 2>&1 && (
+    uv.exe run --all-extras python -m focus %*
+    exit /b
+)
+
 if exist "%PYTHON%" (
-    "%PYTHON%" -m focus alive --off %*
+    "%PYTHON%" -m focus %*
     exit /b %errorlevel%
 )
 
 echo Could not find the project's uv.exe or .venv Python.
-echo Install uv, then run: uv sync --locked --python 3.13
+echo Install uv from https://docs.astral.sh/uv and open me again.
 exit /b 1

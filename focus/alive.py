@@ -14,16 +14,20 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 
 import cv2
 import numpy as np
 
+from . import config
 from .brain import CHAT, MOVES, Brain
 from .calls import Calls
+from .chat import Chat
 from .duplex import Duplex
 from .eyes import HOLDING, Eyes, Shake
 from .faces import LOCAL
 from .feedback import LIMIT, Recorder
+from .gemini import Gemini
 from .home import Homing
 from .neck import GAIN, LATENCY, SCAN_DOWN, TOP, Neck, travel_time
 from .panorama import Panorama
@@ -31,7 +35,7 @@ from .people import People
 from .slam import Map, bearing, project
 from .sounds import CHARACTERS, GESTURES, Sounds
 from .studio import MEETING, Studio, check
-from .talk import Ears, Mouth, command
+from .talk import Ears, Mouth, command, listener
 from .things import Things
 from .wake import WAKE, Wake
 
@@ -76,12 +80,14 @@ class Alive:
         self.wake_word = Wake() if ears else None
         if ears:
             self.ears.spot = self.wake_word
+            self.ears.listen = self.listen
         self.leaving = False           # switched off on the panel, tucks itself in first
         self.user_at = -99.
         self.sharp = None              # the frame before it was made small
         self.shake, self.next_shake = Shake(), 0.
         if self.mouth:
             self.mouth.reach_for = self.reach_for
+            self.mouth.open_line = lambda: self.converse(lambda text: None)
         self.duplex = bool(ears and speak and not reel)
         self.history = deque(maxlen=24)
         self.did = deque(maxlen=5)     # tool calls and what came of them
@@ -244,6 +250,8 @@ class Alive:
         while True:
             self.sit_out()
             try:
+                if self.recall():
+                    return
                 return self.learn(span)
             except RuntimeError as error:
                 if str(error) == "Scan ended: meeting":
@@ -260,6 +268,46 @@ class Alive:
                 last = True
                 print("  once more", flush=True)
                 self.room.reset()
+
+    def think_up(self):
+        self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
+        self.brain.things = self.things
+        self.brain.remark = self.remark
+        self.brain.grow = self.quick
+
+    def recall(self):
+        """Switched off and on again: lift the head and look. If the room is the one we know, that is all."""
+        past = self.known               # kept until it is settled, so Turn off halfway forgets nothing
+        if past is None:
+            return False
+        started = time.monotonic()
+        self.prepare_map_view()
+        self.heed()
+        past.room.on_keyframe = self.room.on_keyframe
+        self.room = self.neck.room = past.room
+        self.panorama = past.panorama
+        pan, down = past.neck.end
+        self.neck.end = np.array([pan, 0.])
+        self.move(-float(down), 1)
+        self.settle(3)
+        for _ in range(8):
+            self.heed()
+            self.see(time.monotonic(), self.neck.end, still=False)
+            if self.room.tracked:
+                break
+        else:
+            self.known = None
+            print("  somebody moved it, starting over", flush=True)
+            return False
+        self.known = None
+        self.neck.end = self.room.pose.copy()
+        if self.things and past.things:
+            self.things.all = past.things.all
+        self.think_up()
+        print(f"Ready · knows this room, {time.monotonic() - started:.1f}s", flush=True)
+        self.brain.next_whim = time.monotonic() + 10
+        self.ready = True
+        return True
 
     def begin_small(self):
         """People fill the view. They are the point, so start with them and learn the room when it shows."""
@@ -301,9 +349,6 @@ class Alive:
             if kind != "panel":
                 continue
             name, arg = value
-            if self.homing_at and (name, arg) == ("power", "off"):
-                self.leaving = True         # home() finishes first, then tucks in from a known place
-                continue
             if name == "stop" or (name, arg) == ("power", "off"):
                 self.s.call("stop_move_gimbal")
                 if name == "power":
@@ -350,7 +395,9 @@ class Alive:
 
     def tuck_in(self):
         """Off is head down, whatever it was doing."""
-        left = float(DOWN - self.neck.end[1])
+        # Halfway through homing nobody knows how high the head is. Down to the stop is always down.
+        left = 90. if self.homing_at else float(DOWN - self.neck.end[1])
+        self.homing_at = None
         if left > 5:
             self.s.call("move_gimbal", direction="down", angle=round(left * GAIN, 1), type="relative", speed=90, timeout=4000)
             time.sleep(LATENCY + travel_time(left, 1) + .2)
@@ -380,27 +427,22 @@ class Alive:
                 self.homing_at = None
                 raise RuntimeError(f"Scan ended: {reason}")
             self.frame = self.snapshot()
-        self.settle(12, 40)
-        self.homing_at = None
-        if self.leaving:
-            self.tuck_in()
-            raise ScanCancelled("Stopped during room scan: Turn off")
+        self.settle(12, 5 if self.quick else 40)
         # The lens may have been focused on the desk. It needs 4 to 6 s, some of them spent above.
         end = time.monotonic() + 3
         while time.monotonic() < end:
             self.heed()
             self.frame = self.snapshot()
         self.settle()
-        self.brain = Brain(self.room, self.people, time.monotonic(), say=self.say, **self.options)
-        self.brain.things = self.things
-        self.brain.remark = self.remark
+        self.think_up()
         self.room.reset()
         self.panorama.__init__()
         self.neck.end = np.zeros(2)
         self.see(time.monotonic(), self.neck.end)
         # Small steps outward so that every view overlaps the last one.
         self.travel((0, 0))
-        for axis, sign, extent in ((0, -1, span), (0, 1, span), (1, -1, 60), (1, 1, SCAN_DOWN)):
+        blank = False                   # a plain wall or a dark corner on one side ends that side, not the scan
+        for axis, sign, extent in () if self.quick else ((0, -1, span), (0, 1, span), (1, -1, 60), (1, 1, SCAN_DOWN)):
             distances = [*range(12, extent, 12), extent]
             # On the mapped return path, localize between longer moves instead
             # of stopping at every outbound keyframe again.
@@ -412,30 +454,52 @@ class Alive:
                 try:
                     self.travel(target)
                 except RuntimeError as error:
-                    if (axis != 1 and not raised) or str(error) != LOST:
+                    if str(error) != LOST:
                         raise
-                    self.level_after_pitch_loss()
+                    if axis == 0 and not raised:
+                        self.back_from_blank(sign)
+                        self.travel((0, 0))
+                        blank = True
+                    else:
+                        self.level_after_pitch_loss()
                     break
             else:
                 continue
+            if blank:
+                blank = False
+                continue
             break  # finish this scan with the views already collected
         error = float(np.linalg.norm(self.room.pose))
-        if len(self.room.frames) < 3 or not self.room.tracked:
+        if len(self.room.frames) < (1 if self.quick else 3) or not self.room.tracked:
             raise RuntimeError(LOST)
         elapsed = time.monotonic() - started
         print(f"Ready · {len(self.room.frames)} views mapped in {elapsed:.1f}s, {error:.1f}° from home", flush=True)
         self.brain.next_whim = time.monotonic() + 10
         self.ready = True
 
+    def back_from_blank(self, sign):
+        """Nothing to recognise on this side. Back to a view well inside what it knows, or give up if there is none."""
+        pose = self.room.pose.copy()
+        known = [k.pose[0] for k in self.room.frames if sign * (pose[0] - k.pose[0]) >= 20 and sign * k.pose[0] > -5]
+        if len(self.room.frames) < 3 or not known:
+            raise RuntimeError(LOST)
+        goal = max(known, key=lambda pan: sign * pan)
+        print(f"  nothing to recognise at {pose[0]:.0f} degrees, that side ends here", flush=True)
+        self.find_again(pose, float(goal - pose[0]), 0)
+
     def level_after_pitch_loss(self):
         print("  pitch scan lost tracking, returning pitch to level", flush=True)
         pose = self.room.pose.copy()
+        self.find_again(pose, -float(pose[1]), 1)
+
+    def find_again(self, pose, degrees, axis):
+        """Move back by what the motor knows, then wait until the map agrees."""
         self.heed()
         if reason := self.status():
             raise RuntimeError(f"Scan ended: {reason}")
-        if abs(pose[1]) > 1:
-            self.move(-float(pose[1]), axis=1)
-        pose[1] = 0.
+        if abs(degrees) > 1:
+            self.move(degrees, axis=axis)
+        pose[axis] += degrees
         self.neck.end = pose.copy()
         self.neck.order = None
         self.neck.early = False
@@ -448,7 +512,7 @@ class Alive:
             if self.room.tracked and len(self.room.frames) >= 3:
                 self.neck.end = self.room.pose.copy()
                 return
-        raise RuntimeError("Pitch returned toward level, but the existing map could not be located")
+        raise RuntimeError(LOST)
 
     def move(self, degrees, axis):
         self.s.call("move_gimbal", direction=(("left", "right"), ("up", "down"))[axis][degrees > 0],
@@ -541,7 +605,14 @@ class Alive:
     def converse(self, partial):
         # A session closes after a quiet minute. What was said lives on here, in memory only.
         recent = [(role, text) for at, role, text in self.history if time.monotonic() - at < 1800]
-        return Duplex(self.events, partial, self.mouth, self.act, self.scene(), MOVES, recent, self.context())
+        service = config.current()
+        if not service:
+            raise ConnectionError("no key, open Settings")
+        line = dict(openai=Duplex, gemini=Gemini).get(service["name"], Chat)
+        return line(self.events, partial, self.mouth, self.act, self.scene(), MOVES, recent, self.context(), self.listen)
+
+    def listen(self, events, partial):
+        return listener(events, partial, self.wake_word)
 
     def act(self, name, args):
         """One tool call, remembered."""
@@ -842,9 +913,12 @@ class Alive:
                     self.think(f'They said: "{value}"')
             elif kind == "panel" and value[0] == "power":
                 if value[1] == "off":
-                    self.leaving = True
-                    self.brain.frozen, self.neck.misses = False, [0, 0]     # off means head down, even after Stop
-                    self.brain.sleep(now)
+                    self.leaving = True         # now, without a good night. run() puts the head down
+                    if self.neck.moving(now) or self.homing_at:
+                        self.s.call("stop_move_gimbal")
+                        self.neck.end = self.neck.expected(now)
+                    self.stopping.set()
+                    return
             elif kind == "panel" and value[0] == "character":
                 self.cast(value[1], now)
             elif kind == "panel" and value[0] == "dance":
@@ -1003,10 +1077,9 @@ class Alive:
     def tick(self):
         now = time.monotonic()
         self.handle(now)
-        gate = self.status()
-        if self.leaving and (self.gate or not self.brain.playing or now - self.brain.asleep_at > 14):
-            self.stopping.set()
+        if self.leaving:
             return
+        gate = self.status()
         if self.gate or self.recorder.on and self.recorder.elapsed(now) < LIMIT:
             self.brain.busy_at = now    # no dozing off in the middle of this
         if self.gate:
@@ -1086,6 +1159,8 @@ class Alive:
                         for p in self.people.visible(now)], fps=round(self.fps, 1),
                 mic=round(self.ears.level) if self.ears else None))
 
+    known = None                   # the last performance, if its map may still be good
+    quick = False                  # start after the first look, learn the room while playing
     shot = None                    # where the last picture for the model was taken, and its focal length
     on_target = False
     cued, hm_at = None, -99.
@@ -1148,20 +1223,26 @@ class Alive:
                 self.things.all = []
             self.home(now)          # without a map nobody knows where the middle is, and it would lean on its stops
 
-    def run(self, seconds=None):
-        end = time.monotonic() + seconds if seconds else None
+    def load(self):
         if self.things:
-            print("Loading the eye for things", flush=True)
             self.things.prepare()
         if self.eyes and self.eyes.prepare() and self.things:
             self.things.describe = self.eyes.ask
         if self.wake_word:
             self.wake_word.prepare()
+
+    def run(self, seconds=None):
+        end = time.monotonic() + seconds if seconds else None
+        loading = threading.Thread(target=self.load, daemon=True)
+        loading.start()
         if not self.direct_capture:
             zoom = self.s.call("get_camera_settings")["zoom_level"]
         try:
             scan_stopped = False
             try:
+                while loading.is_alive():       # the buttons work meanwhile
+                    self.heed()
+                    loading.join(.1)
                 self.wake()
             except ScanCancelled:
                 if self.leaving:
@@ -1181,7 +1262,7 @@ class Alive:
             for what in ("mic", "voice"):
                 if self.settings.get(what) == "off":
                     self.toggle(what, "off", time.monotonic())
-            self.cast(self.settings.get("character", "focus"), time.monotonic(), greet=False)
+            self.cast(self.settings.get("character", "marin"), time.monotonic(), greet=False)
             for thread in (self.ears, self.mouth):
                 if thread:
                     thread.start()
@@ -1263,22 +1344,32 @@ class Alive:
 
 
 def main(args):
-    needed = [k for k, on in (("SONIOX_API_KEY", args.voice), ("OPENAI_API_KEY_9061", args.speak))
-              if on and not os.getenv(k)]
-    if needed:
-        raise SystemExit(f"Set {' and '.join(needed)} first, for example by running in an interactive zsh.")
+    if (args.voice or args.speak) and not config.current():
+        raise SystemExit("It has no key to talk with. Start the app with python -m focus and add one in Settings, or export OPENAI_API_KEY.")
     stage = Stage()
     if args.off and not args.no_panel:
         stage.on.clear()
     signal.signal(signal.SIGTERM, stage.leave)
     signal.signal(signal.SIGINT, stage.leave)
     if not args.no_panel:
-        from .panel import serve
-        print("Panel ·", serve(stage, args.port), flush=True)
+        from .panel import only
+        stage.url = only(stage, args.port)
+        if not stage.url:
+            return
+        print("Panel ·", stage.url, flush=True)
     run_stage(args, stage)
 
 
+def warm():
+    """Load the models before anybody presses Turn on."""
+    Things().prepare(start=False)
+    Eyes().prepare()
+    Wake().prepare()
+
+
 def run_stage(args, stage):
+    if not args.no_panel and not args.reel:
+        threading.Thread(target=warm, daemon=True).start()
     while not stage.quit.is_set():
         if not stage.on.wait(.3):
             continue
@@ -1292,18 +1383,18 @@ def run_stage(args, stage):
                     else:
                         with studio.panel_stream():
                             perform(args, studio, stage)
-        except ScanCancelled as error:
-            stage.reason = str(error)
+        except ScanCancelled:
+            pass                    # Turn off, during the start
         except Exception as error:
             if args.no_panel:
                 raise
             traceback.print_exc()
             stage.reason = str(error)[:200]
+            stage.on.clear()
         finally:
             stage.app = None
         if args.no_panel or args.seconds:
             break
-        stage.on.clear()
         print(f"Off · {stage.reason or 'camera and microphone released'}", flush=True)
 
 
@@ -1312,10 +1403,17 @@ class Stage:
 
     def __init__(self):
         self.app, self.reason = None, ""
+        self.known = None               # the last performance, for its map
         self.on, self.quit = threading.Event(), threading.Event()
         self.on.set()
         self.settings = {}
         self.boot = f"{time.time():.0f}"
+        self.url = None
+
+    def show(self):
+        """Somebody started Focus a second time."""
+        if self.url:
+            webbrowser.open(self.url)
 
     def leave(self, *_):
         self.quit.set()
@@ -1325,7 +1423,10 @@ class Stage:
     def state(self):
         app = self.app
         if app:
-            return app.snapshot_state() | dict(boot=self.boot, power="on")
+            on = self.on.is_set()
+            return app.snapshot_state() | (dict(boot=self.boot, power="on") if on and not app.leaving else
+                                           dict(boot=self.boot, power="starting", mode="waking up") if on else
+                                           dict(boot=self.boot, power="stopping", mode="turning off"))
         on = self.on.is_set()
         return dict(boot=self.boot, power="starting" if on else "off", mode="waking up" if on else "off", reason=self.reason)
 
@@ -1343,14 +1444,24 @@ class Stage:
 
 def perform(args, studio, stage):
     with studio.take():
-        app = Alive(studio, ears=args.voice, speak=args.speak, mischief=args.mischief, reel=args.reel,
-                    reach=args.reach, things=not args.reel, brain=bool(os.getenv("OPENAI_API_KEY_9061")))
+        talks = bool(config.current())
+        app = Alive(studio, ears=talks if args.voice is None else args.voice, speak=talks if args.speak is None else args.speak, mischief=args.mischief, reel=args.reel,
+                    reach=args.reach, things=not args.reel, brain=talks)
+        app.quick = not args.reel
+        app.known, stage.known = stage.known, None
+        if app.known:
+            app.neck.end = app.known.neck.end.copy()
         stage.app = app
-        if stage.quit.is_set():
+        if stage.quit.is_set() or not stage.on.is_set():
+            stage.known = app.known
             return
         app.settings = stage.settings
         try:
             app.run(args.seconds)
         finally:
+            if app.leaving and app.ready and app.gate is None:
+                stage.known = app
+            elif app.leaving and app.known:     # off again before it lifted its head
+                stage.known = app.known
             if app.leaving and app.gate is None:
                 studio.tracking = False     # Studio's own tracking would lift the head again

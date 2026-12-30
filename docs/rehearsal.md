@@ -93,3 +93,64 @@ For a visual study, run `./reel/run.sh gestures.py`, about a minute and a half. 
 ## Reel
 
 The shot list, filming guide and render steps moved to [filming.md](filming.md).
+
+# The single-take commands
+
+The single-take commands that came first. 
+
+## Try the real camera
+
+Start Studio on macOS with the Focus preview enabled, clear the gimbal and keep one face visible. Run these with uv from the Git checkout. On Neil’s Mac the checkout is the inner folder, `~/Playground/focus-project/focus-project`. The outer workspace holds the installer and original Windows reference.
+
+```sh
+uv run python -m focus models
+uv run python -m focus status
+uv run python -m focus follow
+```
+
+The first command downloads and checks [OpenCV YuNet and SFace](https://github.com/opencv/opencv_zoo/tree/main/models) into the ignored .local directory. The status command checks Studio without sending motion commands. The follow command **moves the camera**. It measures a face in successive MCP JPEG previews, turns away, finds the face again, shakes its head and recenters. Ctrl-C ends the take. Studio receives a stop request and the app attempts to restore prior tracking. Check Studio after an interruption. No enrollment, microphone or frame files are needed.
+
+## Replay or choose
+
+Run `uv run python -m focus.showcase` with one face visible for one pass through all five gestures. The Mac announces each gesture locally. The microphone stays off. Ctrl-C stops the session.
+
+For a short memory across takes, try `uv run python -m focus caught --cue --left --agent local`. For a model-assisted choice, see [Pi setup and duplex voice research](agent.md). All agent options are opt-in.
+
+## Pick a reaction
+
+**Double Take** is the default for `caught` and `trick`. The former waits for a head turn. The latter plays immediately with one visible face. Both **move the camera**. For a surprise, add `--playful` to pick one of the four new reactions. Each performance plays once.
+
+```sh
+uv run python -m focus actions
+uv run python -m focus preview --action busy
+uv run python -m focus trick --action who-me --left
+uv run python -m focus caught --cue --left
+```
+
+The first two commands print the choreography offline. Edit [actions.py](../focus/actions.py) to change angles, speeds or pauses. Positive pan goes right and positive tilt goes down. A pause begins after visual stability. `--left` mirrors horizontal moves unless the live follow direction sets the side.
+
+| Action | After looking away for one second |
+| --- | --- |
+| `double-take` | Peek most of the way back, flinch away, then slowly give in. |
+| `busy` | Look down first, inspect the corner, then look up and slide back. |
+| `who-me` | Avert the eyes, sweep across twice, then settle. |
+| `dare` | Look up, tip forward into a stare, then raise the chin. |
+| `classic` | One wider look away and a slow return. |
+
+| Command after `uv run python -m focus` | Behavior |
+| --- | --- |
+| `preview` | Print the planned peek without touching hardware |
+| `caught` | Use `caught --cue --left --action classic` to replay the original live take with a local spoken prompt. Look to the side, then turn toward the lens. Focus follows, hides, holds for one second and peeks back. Head orientation is an approximation. [Rehearsal cues](#caught) |
+| `peek` | Scan 5° either way and play the timed double take. Add `--left` or `--playful` for variation |
+| `meeting` / `resume` | Set or clear a local lock. Active takes check it between operations. Resume leaves the app idle |
+| `enroll` / `forget` | Explicitly save five local face vectors for one consenting person or remove them. Add `--owner` to require an initial match for follow and peek, or repeated checks during caught and trick |
+
+These single takes do not detect calls. Set meeting mode before a direct webcam call. Studio recording and virtual-camera activity also block takes. The face match is an experimental cue, unsuitable for authentication. Run one take at a time.
+
+## Optional voice on macOS
+
+In an interactive shell with SONIOX_API_KEY and OPENAI_API_KEY exported, run `uv run --extra voice python -m focus follow --voice --speak`. The three-second cue sends microphone audio to [Soniox](https://docs.soniox.com/api-reference/stt/websocket-api). Say “look at me” or “看我” to start the selected routine, “meeting” or “开会” to lock. There is no continuous voice stop. Use Ctrl-C mid-take. With `--speak`, [OpenAI](https://developers.openai.com/api/docs/guides/text) receives a fixed prompt for one short excuse and macOS say voices the reply. The voice is synthetic. Camera frames and names stay out of those requests. Each flag works independently.
+
+## Mirror calibration
+
+The updated Studio build advertises 16 tools including `get_gimbal_status`. [Mirror calibration](#mirror-calibration) compares the motor signal to the preview and a reflected lens. The wider choreography is provisional until this hardware check passes.

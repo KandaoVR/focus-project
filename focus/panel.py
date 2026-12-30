@@ -1,19 +1,52 @@
 """Local dashboard. Bound to this Mac, and closed to other web pages."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import threading
 import time
+import urllib.request
 
 import cv2
 import numpy as np
 
+from . import config
 from .brain import MOVES
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
 PREVIEW_INTERVAL = 1 / 30
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power", "character", "gimbal"}
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power", "character", "gimbal", "show"}
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"       # on Windows that would let two copies share one port
+
+
+def running(port):
+    """Is a Focus already there? If so, it brings itself to the front."""
+    url = f"http://localhost:{port}"
+    try:
+        with urllib.request.urlopen(url + "/state", timeout=2) as reply:
+            state = json.load(reply)
+        if not {"boot", "power"} <= set(state):
+            return False
+        urllib.request.urlopen(url + "/do", b'{"name": "show"}', timeout=2).close()
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def only(stage, port=8765):
+    """The panel's address, or None when another Focus is running. There is one camera, so there is one app."""
+    for at in range(port, port + 5):            # past a port some other program holds
+        try:
+            return serve(stage, at)
+        except OSError:
+            if running(at):
+                print(f"Focus is already running · http://localhost:{at}", flush=True)
+                return None
+    raise SystemExit(f"Ports {port} to {port + 4} are all taken by other programs. Close one and try again.")
 
 
 def serve(stage, port=8765):
@@ -80,6 +113,8 @@ def serve(stage, port=8765):
                 script = path.endswith(".js")
                 return self.reply(PAGE.with_name("face.js" if script else "face.html").read_bytes(),
                                   "text/javascript" if script else "text/html; charset=utf-8")
+            if path == "/config":
+                return self.reply(json.dumps(config.public()).encode())
             if path == "/state":
                 return self.reply(json.dumps(stage.state()).encode())
             if path == "/preview.mjpg":
@@ -100,12 +135,20 @@ def serve(stage, port=8765):
             self.reply(b"{}", code=404)
 
         def do_POST(self):
-            if not self.trusted() or self.path not in {"/do", "/feedback"}:
+            if not self.trusted() or self.path not in {"/do", "/feedback", "/config"}:
                 return self.reply(b"{}", code=403)
             try:
                 size = min(int(self.headers.get("Content-Length", 0)), 16000)
                 data = json.loads(self.rfile.read(size))
                 app = stage.app
+                if self.path == "/config":
+                    try:
+                        told = config.save(data)
+                    except ValueError as error:
+                        return self.reply(json.dumps(dict(error=str(error))).encode(), code=400)
+                    if app and not app.ears:
+                        told += " Turn it off and on again to give it a voice."
+                    return self.reply(json.dumps(dict(told=told)).encode())
                 if self.path == "/feedback":
                     action, note = data["action"], data.get("note", "")
                     if action not in {"start", "send", "cancel"} or not isinstance(note, str):
@@ -118,13 +161,19 @@ def serve(stage, port=8765):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 return self.reply(b"{}", code=400)
-            if app:
-                app.events.put(("panel", (name, arg), time.monotonic(), 0))
+            if name == "show":
+                stage.show()
             elif name == "power" and arg == "on":
                 stage.on.set()
+            else:
+                if name == "power":
+                    stage.on.clear()        # before reading app: one that is just starting sees this
+                    app = stage.app
+                if app:
+                    app.events.put(("panel", (name, arg), time.monotonic(), 0))
             self.reply(b"{}")
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = Server(("127.0.0.1", port), Handler)
     port = server.server_port
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     threading.Thread(target=server.serve_forever, daemon=True).start()

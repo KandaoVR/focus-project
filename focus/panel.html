@@ -36,20 +36,30 @@ label.m{display:block;border:1px solid var(--line);border-radius:12px;padding:9p
 label.m b{display:block;font-size:15px}label.m small{font-size:12.5px;color:var(--dim)}
 label.m:has(:checked){background:var(--lime);border-color:var(--lime);color:#14230a}label.m:has(:checked) small{color:#33511a}
 #cast{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#cast legend{padding:0}#cast label.m{padding:7px 6px;text-align:center}#cast small{font-size:11.5px}#cast[hidden]{display:none}#mutes{display:grid;grid-template-columns:1fr 1fr;gap:6px}#mutes .off{border-color:var(--coral);color:var(--coral)}#acts{display:grid;grid-template-columns:1fr 1fr;gap:6px}#stop{background:var(--coral);color:#26100a;border:0;font-weight:600;font-size:15px;padding:11px;width:100%}
-#right{overflow:auto}#fb{margin-top:auto;padding:12px 14px;display:grid;gap:8px}#fb.on{border-color:#ff5247}#fbs{color:var(--dim);font-size:13px}#fbo{display:grid;grid-template-columns:1fr 1fr;gap:6px}#fbo[hidden]{display:none}
+#right{overflow:auto}#right>*{flex:none}
+/* a bar of its own beside the buttons. The Mac's would float on top of them */
+#right::-webkit-scrollbar{width:8px}#right::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}#right::-webkit-scrollbar-track{background:none}
+#right.long{padding-right:6px;margin-right:-10px}#fb{margin-top:auto;padding:12px 14px;display:grid;gap:8px}#fb.on{border-color:#ff5247}#fbs{color:var(--dim);font-size:13px}#fbo{display:grid;grid-template-columns:1fr 1fr;gap:6px}#fbo[hidden]{display:none}
 #rec i{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff5247;margin-right:8px}
 textarea{grid-column:1/-1;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;resize:none}#send{background:var(--lime);color:#14230a;border:0}
 #power{margin-left:12px}body.off #power{background:var(--lime);border:0;color:#14230a;font-weight:600}body.off :is(#view,#map-card,#talk,#right){opacity:.25;pointer-events:none}
 @media(max-width:900px){body{height:auto;grid-template:none/minmax(0,1fr)}#mid{order:-1;container-type:inline-size}#face{flex:none;height:220px}#room{width:100%}header{order:-2}#talk{height:320px;flex:none}}
-@media(max-height:760px){label.m small{display:none}label.m{padding:6px 12px}.b{padding:5px 8px}}
+@media(max-height:900px){#right{gap:9px}#right h2{margin-bottom:5px}#modes label.m small{display:none}#right label.m{padding:6px 12px}#cast label.m{padding:4px 6px}#right .b{padding:5px 8px}#fb{padding:9px 12px}}
 #pad{width:108px;height:108px;margin:auto;border:1px solid #52666a;border-radius:50%;background:#283539;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);place-items:center;touch-action:none;user-select:none}
 #pad button{background:none;color:#a4b7bb;border:0;font-size:16px;cursor:pointer;width:100%;height:100%}
 #pad button:active{color:var(--lime)}
 #pad [data-dir=up]{grid-area:1/2}#pad [data-dir=left]{grid-area:2/1}#pad [data-dir=right]{grid-area:2/3}#pad [data-dir=down]{grid-area:3/2}
 #knob{grid-area:2/2;width:25px;height:25px;border-radius:50%;background:#9babad;cursor:grab}
 #pad[inert]{opacity:.45}
+dialog{width:min(600px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:22px 24px}dialog::backdrop{background:rgba(4,12,14,.72)}
+dialog h2{font-size:20px;margin:0 0 4px}dialog p{margin:0 0 14px;color:var(--dim)}dialog form{display:grid;gap:12px}dialog a{color:var(--lime)}
+dialog input:not([type=radio]){display:block;width:100%;margin-top:4px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 11px}dialog input:focus-visible{outline:2px solid var(--lime)}
+dialog label.f span,dialog summary{color:var(--dim);font-size:13px}dialog summary{cursor:pointer;margin-bottom:8px}
+#brains{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px}#more{display:grid;gap:10px}
+.row{display:flex;gap:8px;align-items:center;justify-content:flex-end}.row [role=status]{margin-right:auto;color:var(--dim)}.row .bad{color:var(--coral)}.go{background:var(--lime);color:#14230a;border:0;font-weight:600;padding:9px 18px}
+#set{margin-left:12px}
 </style>
-<header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span><button id="power" class="b" hidden>Turn on</button></header>
+<header><h1>Project Focus</h1><span id="mode" role="status">connecting</span><span id="stats"></span><button id="set" class="b">Settings</button><button id="power" class="b" hidden>Turn on</button></header>
 <div class="col"><section class="card" id="view"><img id="cam" alt="What Focus sees"><canvas id="over" width="640" height="360"></canvas></section>
 <section class="card" id="talk"><ul id="log"></ul><div id="ear"><span id="ears"></span><meter id="mic" min="0" max="3000" aria-label="Microphone level"></meter></div></section></div>
 <div class="col" id="mid"><section class="card" id="face"><canvas id="f" role="img" aria-label="Focus's face"></canvas><a href="/face" target="focus-face">Full screen ↗</a></section><section class="card" id="map-card"><div id="cap"><h2>Room map</h2><span>Click a box and it goes to look</span><span id="track" role="status"></span></div>
@@ -62,6 +72,14 @@ textarea{grid-column:1/-1;font:inherit;color:var(--ink);background:var(--bg);bor
 <fieldset id="cast"><legend><h2>Sounds like</h2></legend></fieldset><div id="mutes"><button id="voice" class="b"></button><button id="micb" class="b"></button></div><button id="stop" class="b">Stop moving</button><section><h2>Ask it to</h2><div id="acts"></div></section>
 <section class="card" id="fb"><button id="rec" class="b"><i></i>Record feedback</button><span id="fbs" role="status"></span>
 <div id="fbo" hidden><textarea id="note" rows="2" maxlength="3000" placeholder="What felt off? Or just say it" aria-label="Feedback note"></textarea><button id="send" class="b">Send</button><button id="drop" class="b">Cancel</button></div></section></div>
+<dialog id="conf" aria-labelledby="conf-t"><form id="conf-f"><div><h2 id="conf-t">Who does the thinking?</h2><p>Focus needs a key to talk. Without one it still moves, looks and plays.</p></div>
+<fieldset id="brains" aria-label="Provider"></fieldset>
+<label class="f" id="key-l"><span>API key <a id="key-a" target="_blank" rel="noopener">Get one</a></span><input id="key" type="password" autocomplete="off" spellcheck="false" maxlength="400"></label>
+<details id="adv"><summary>Address and model</summary><div id="more"><label class="f"><span>Address</span><input id="base" autocomplete="off" spellcheck="false" maxlength="400"></label><label class="f"><span>Model</span><input id="model" autocomplete="off" spellcheck="false" maxlength="400"></label></div></details>
+<label class="f"><span id="son-l"></span><input id="soniox" type="password" autocomplete="off" spellcheck="false" maxlength="400"></label>
+<p style="margin:0;font-size:13px">Keys stay in a file on this computer. What it hears, and pictures when you ask what it sees, go to the provider you pick. With a Soniox key, sound can go there too.</p>
+<div class="row"><span id="conf-s" role="status"></span><button type="button" id="conf-x" class="b">Not now</button><button id="conf-go" class="b go">Save</button></div></form></dialog>
+<dialog id="spot" aria-labelledby="spot-t"><form method="dialog"><h2 id="spot-t">Name this place</h2><input id="spot-n" maxlength="20" aria-label="Name" required><div class="row"><button type="button" id="spot-x" class="b">Cancel</button><button class="b go">Remember</button></div></form></dialog>
 <script type="module">
 import{Face}from'/face.js'
 const $=id=>document.getElementById(id),C={lime:'#b9ff5a',coral:'#ff8d62',dim:'#93aeb0'}
@@ -76,10 +94,14 @@ for(const[n,t,d]of[['marin','Marin','Words'],['focus','Focus','Chimes'],['duck',
 const button=(t,f)=>{const b=document.createElement('button');b.className='b';b.textContent=t;b.onclick=f;$('acts').append(b)}
 for(const[t,n]of[['Look at me','look_me'],['Look around','look_around'],['Get curious','explore'],['Trick','trick'],['Dance','dance'],['Double take','double-take'],['Who, me?','who-me'],])button(t,()=>act(n))
 const nap=document.createElement('button');nap.className='b';nap.textContent='Sleep';nap.onclick=()=>act(nap.textContent==='Sleep'?'sleep':'wake');$('acts').append(nap)
-button('Zoom out',()=>act('zoom_out'));button('Name spot',()=>{const n=prompt('Name this place');if(n)act('remember',n.trim().toLowerCase().slice(0,20))})
+button('Zoom out',()=>act('zoom_out'));button('Name spot',()=>{$('spot-n').value='';$('spot').showModal()})
+$('spot-x').onclick=()=>$('spot').close();$('spot').querySelector('form').onsubmit=()=>{const n=$('spot-n').value.trim().toLowerCase();if(n)act('remember',n)}
 for(const[id,n]of[['voice','voice'],['micb','mic']])$(id).onclick=()=>act(n,$(id).classList.contains('off')?'on':'off')
-const mute=(id,off,on,no)=>{const b=$(id);b.classList.toggle('off',off);if(b.textContent!==(off?no:on))b.textContent=off?no:on}
-$('power').onclick=()=>{act('power',$('power').dataset.to);$('power').disabled=true;setTimeout(()=>$('power').disabled=false,1500)}
+// Only when it changes: new text under a held mouse button swallows the click.
+const label=(b,t)=>{if(b.textContent!==t)b.textContent=t}
+const mute=(id,off,on,no)=>{const b=$(id);b.classList.toggle('off',off);label(b,off?no:on)}
+let pressed=0
+$('power').onclick=()=>{act('power',$('power').dataset.to);pressed=Date.now();$('power').disabled=true}   // a double click is one press
 $('stop').onclick=()=>act('stop')
 const fb=action=>fetch('/feedback',{method:'POST',body:JSON.stringify({action,note:$('note').value})})
 $('rec').onclick=()=>{$('note').value='';fb('start')};$('send').onclick=()=>fb('send');$('drop').onclick=()=>fb('cancel')
@@ -101,6 +123,24 @@ function draw(s){
   e.className='thing'+(t.now?' now':'');e.firstChild.textContent=t.name;e.setAttribute('aria-label','Look at the '+t.name)
   e.style.cssText=`left:${(t.at[0]-t.size[0]/2-x0)*w}%;top:${(t.at[1]-t.size[1]/2-y0)*h}%;width:${t.size[0]*w}%;height:${t.size[1]*h}%`})
  $('track').textContent=s.tracked?'Knows where it is':'Lost for a moment, searching';$('track').style.color=s.tracked?C.lime:C.coral}
+// Settings. The page never gets a key back, only whether one is saved.
+let conf
+const chosen=()=>conf.services.find(x=>x.id===$('brains').querySelector(':checked')?.value)
+function pick(){const s=chosen();if(!s)return
+ $('key').value='';$('key').placeholder=s.saved?'Saved. Leave empty to keep it':s.id==='other'?'Only if your service needs one':'Paste it here'
+ $('key-a').hidden=!s.page;$('key-a').href=s.page||'#';$('adv').hidden=s.live;$('adv').open=s.id==='other'
+ $('base').value=s.live?'':s.base;$('model').value=s.live?'':s.model
+ $('son-l').textContent='Soniox key, optional. '+(conf.windows?'On Windows it needs one to hear words in Focus mode, and with Kimi or Other always.':'It hears words better than the small model on this Mac.')
+ $('soniox').placeholder=conf.soniox?'Saved. Leave empty to keep it':'';say('')}
+const say=(t,bad)=>{$('conf-s').textContent=t;$('conf-s').className=bad?'bad':''}
+async function settings(){conf=await(await fetch('/config')).json()
+ $('brains').replaceChildren(...conf.services.map(s=>{const l=document.createElement('label');l.className='m';l.innerHTML=`<input type="radio" name="p" value="${s.id}"><b>${s.label}${s.saved?' ✓':''}</b><small>${s.note}</small>`;l.firstChild.checked=s.id===(conf.provider||'openai');l.firstChild.onchange=pick;return l}))
+ $('soniox').value='';$('conf-x').textContent=conf.ready?'Close':'Not now';pick();if(!$('conf').open)$('conf').showModal()}
+$('set').onclick=settings;$('conf-x').onclick=()=>$('conf').close()
+$('conf-f').onsubmit=async e=>{e.preventDefault();$('conf-go').disabled=true;say('Checking the key…')
+ try{const r=await(await fetch('/config',{method:'POST',body:JSON.stringify({provider:chosen().id,...Object.fromEntries(['key','base','model','soniox'].map(k=>[k,$(k).value]))})})).json()
+  if(r.error)say(r.error,true);else{await settings();say(r.told)}}catch{say('Could not save.',true)}$('conf-go').disabled=false}
+fetch('/config').then(r=>r.json()).then(c=>c.ready||settings())
 let boot,logged
 const face=new Face($('f'))
 const camera=$('cam'),map=$('map')
@@ -164,12 +204,14 @@ async function refreshMap(){
  }
 }
 
-async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s.boot!==boot)return location.reload();boot=s.boot;pad.inert=!s.manual_ready;if(pad.inert)releasePad();setStream(s.power==='on');face.feed(s);$('mode').textContent={'taken over':'Studio has the camera. Pick a mode to hand it back',private:'Privacy mode is on',disconnected:'Camera disconnected','preview off':'Turn on the preview in Focus Studio',off:s.reason?'Off · '+s.reason:'Off. Press Turn on to start.',hm:'yes?',yawn:'falling asleep',wakes:'waking up',asleep:s.wakes?'asleep · say “hey Focus” or “wake up”':'asleep · press Wake up',inspect:'having a closer look'}[s.mode]||s.mode;document.body.classList.toggle('off',s.power!=='on');const p=$('power'),to=s.power==='off'?'on':'off';p.dataset.to=to;p.hidden=s.power==='starting';p.textContent=to==='on'?'Turn on':'Turn off';nap.textContent=s.mode==='asleep'||s.mode==='yawn'?'Wake up':'Sleep';if(!s.pose)$('stats').textContent='';if(s.pose){
+async function tick(){try{const s=await(await fetch('/state')).json();if(boot&&s.boot!==boot)return location.reload();boot=s.boot;pad.inert=!s.manual_ready;if(pad.inert)releasePad();setStream(s.power==='on');face.feed(s);$('mode').textContent={'taken over':'Studio has the camera. Pick a mode to hand it back',private:'Privacy mode is on',disconnected:'Camera disconnected','preview off':'Turn on the preview in Focus Studio',off:s.reason?'Off · '+s.reason:'Off. Press Turn on to start.',hm:'yes?',yawn:'falling asleep',wakes:'waking up',asleep:s.wakes?'asleep · say “hey Focus” or “wake up”':'asleep · press Wake up',inspect:'having a closer look'}[s.mode]||s.mode;document.body.classList.toggle('off',s.power!=='on');const p=$('power'),to=s.power==='off'?'on':'off';p.dataset.to=to;p.hidden=false;p.disabled=s.power==='stopping'||Date.now()-pressed<600;label(p,s.power==='stopping'?'Turning off':to==='on'?'Turn on':'Turn off');label(nap,s.mode==='asleep'||s.mode==='yawn'?'Wake up':'Sleep');if(!s.pose)$('stats').textContent='';if(s.pose){
  $('stats').textContent=`${s.mood} · zoom ${s.zoom}x · ${s.things.length} things · ${s.fps.toFixed(0)} processing fps`
  if(Date.now()-picked>1500){for(const m of document.querySelectorAll('[name=m]'))m.checked=m.value===s.style;$('cast').hidden=!s.character;for(const c of document.querySelectorAll('[name=c]'))c.checked=c.value===s.character}
  const text=s.log.map(l=>l[1]).join('\n');if(text!==logged){logged=text;$('log').replaceChildren(...s.log.map(([,x])=>{const l=document.createElement('li'),m=x.match(/^(you|says|hears [^:]*): (.*)$/s);l.textContent=m?m[2]:x;if(m)l.className=m[1]==='says'?'focus':'you';return l}));$('log').scrollTop=1e6}
  $('ears').textContent=s.speaking?'Speaking':s.ears==='off'?'Microphone off':s.hearing||{listening:'Listening',asleep:'Listening on this Mac only',hearing:'Hearing you',connecting:'Connecting'}[s.ears]||s.ears;$('mic').value=s.mic;mute('voice',s.muted,'Mute voice','Unmute voice');mute('micb',s.mic_off,'Mute mic','Unmute mic');rec(s.recording,s.style==='meeting');draw(s)}
  }catch{setStream(false);face.set('asleep');$('mode').textContent='not running'}setTimeout(tick,120)}
+const right=$('right'),long=new ResizeObserver(()=>right.classList.toggle('long',right.scrollHeight>right.clientHeight+1))
+for(const x of[right,...right.children])long.observe(x)
 tick()
 refreshMap()
 </script></html>

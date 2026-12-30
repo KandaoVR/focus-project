@@ -27,7 +27,7 @@ class DirectorTests(unittest.TestCase):
         os.utime(self.file, (1, 1))
         self.assertEqual(director.history(), [])
 
-    @patch.dict(os.environ, OPENAI_API_KEY_9061="fake", SONIOX_API_KEY="unused")
+    @patch.dict(os.environ, OPENAI_API_KEY="fake", SONIOX_API_KEY="unused")
     @patch("focus.director.subprocess.run")
     def test_pi_receives_only_labels(self, run):
         self.file.write_text('["not a gesture", "busy", "classic"]')

@@ -111,7 +111,7 @@ class Sounds:
 
     tap = staticmethod(lambda kind, at, value: None)
 
-    def __init__(self, character="focus"):
+    def __init__(self, character="marin"):
         self.character = character
         self.lock = threading.Lock()
         self.ringing = []              # [sound, position]

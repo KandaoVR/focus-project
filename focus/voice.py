@@ -1,11 +1,12 @@
 """One short command per take. Only the local Python process holds credentials."""
 from contextlib import contextmanager
 import json
-import os
 import re
 import subprocess
 import time
 import urllib.request
+
+from . import config
 
 
 def intent(text):
@@ -22,7 +23,7 @@ def transcribe(pcm):
 
     if not 0 < len(pcm) <= 16000 * 2 * 4:
         raise ValueError("Expected up to four seconds of 16 kHz mono s16le")
-    headers = {"Authorization": "Bearer " + os.environ["SONIOX_API_KEY"]}
+    headers = {"Authorization": "Bearer " + config.soniox()}
     with connect("wss://stt-rt.soniox.com/transcribe-websocket", additional_headers=headers,
                  open_timeout=6, close_timeout=1) as socket:
         socket.send(json.dumps(dict(model="stt-rt-v6", audio_format="pcm_s16le", sample_rate=16000,
@@ -45,7 +46,7 @@ def transcribe(pcm):
 def listen(guard):
     import sounddevice as sd
 
-    if not os.getenv("SONIOX_API_KEY"):
+    if not config.soniox():
         raise RuntimeError("Export SONIOX_API_KEY in your shell")
     guard()
     print("Listening for three seconds · say ‘look at me’ or ‘开会’", flush=True)
@@ -59,7 +60,7 @@ def excuse():
     body = dict(model="gpt-4.1-mini", store=False, max_output_tokens=32,
                 input="You are a cheeky webcam caught looking at a friend. Make one innocent English excuse in 3 to 7 words. Plain dialogue only.")
     request = urllib.request.Request("https://api.openai.com/v1/responses", json.dumps(body).encode(),
-        headers={"Content-Type":"application/json","Authorization":"Bearer " + os.environ["OPENAI_API_KEY_9061"]})
+        headers={"Content-Type":"application/json","Authorization":"Bearer " + config.key("openai")})
     with urllib.request.urlopen(request,timeout=8) as response:
         data = json.load(response)
     return next(c["text"] for item in data["output"] for c in item.get("content", [])

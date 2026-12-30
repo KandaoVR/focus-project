@@ -16,7 +16,7 @@ set "UV_PROJECT_ENVIRONMENT=%FOCUS_DATA_DIR%\package-venv"
 set "BUILD_PYTHON=%UV_PROJECT_ENVIRONMENT%\Scripts\python.exe"
 
 echo [1/3] Installing the locked build dependencies...
-"%UV_EXE%" sync --locked --python 3.13 --extra things --group desktop-build || goto :failed
+"%UV_EXE%" sync --locked --python 3.13 --extra things --extra voice --extra window --group desktop-build || goto :failed
 
 echo [2/3] Preparing and verifying the bundled models...
 "%BUILD_PYTHON%" -m focus models || goto :failed

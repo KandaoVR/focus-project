@@ -385,7 +385,7 @@ class SleepTests(unittest.TestCase):
         self.assertEqual(cv2.imdecode(np.frombuffer(eyes.shrink(frame), np.uint8), 1).shape, (432, 768, 3))
         e = eyes.Eyes()
         e.ask = lambda frame, question: "from the Mac"
-        with patch.dict("os.environ", OPENAI_API_KEY_9061="x"), patch("builtins.print"):
+        with patch("focus.config.current", return_value=dict(name="openai")), patch("builtins.print"):
             with patch("focus.eyes.ask_openai", side_effect=OSError):
                 self.assertEqual(e.asked(frame, "?"), "from the Mac")
             with patch("focus.eyes.ask_openai", return_value="Three people."):
@@ -729,6 +729,23 @@ class ScanTake(_Simulated):
         self.assertTrue(self.moves())                       # then it looks around
         self.assertLess(abs(self.studio.pose()[1]), 12)
 
+    def blank_wall(self, side):
+        app = self.asleep_studio()
+        wall = slice(1200 + 420, None) if side > 0 else slice(None, 1200 - 420)     # from 42 degrees on
+        self.studio.room.image[:, wall] = 150
+        app.learn(96)
+        self.assertTrue(app.ready)
+        pans = [k.pose[0] * side for k in app.room.frames]
+        self.assertGreater(max(pans), 24)
+        self.assertLess(min(pans), -70)                 # the other side was still explored
+        np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
+
+    def test_a_blank_wall_on_the_left_ends_only_that_side(self):
+        self.blank_wall(-1)
+
+    def test_a_blank_wall_on_the_right_ends_only_that_side(self):
+        self.blank_wall(1)
+
     def test_no_scan_during_a_call(self):
         app = self.asleep_studio(virtual_camera_enabled=True)
         status = app.status
@@ -742,6 +759,78 @@ class ScanTake(_Simulated):
         app.wake()
         self.assertTrue(app.ready)
         np.testing.assert_allclose(self.studio.pose(), [0, 0], atol=3)
+
+
+class SwitchTake(_Simulated):
+    """On and off are quick."""
+
+    def off(self, app):
+        app.events.put(("panel", ("power", "off"), self.now, 0))
+        began = self.now
+        app.tick()
+        self.assertTrue(app.stopping.is_set())
+        app.tuck_in()
+        self.assertLess(self.now - began, 5)
+        self.assertGreater(self.studio.pose(self.now + 2)[1], 25)
+
+    def again(self, before):
+        app = Alive(self.studio, watch_calls=False)
+        app.quick, app.known, app.neck.end = True, before, before.neck.end.copy()
+        app.people = before.people
+        self.studio.log.clear()
+        began = self.now
+        app.wake()
+        return app, self.now - began, [a for _, n, a in self.studio.log if n == "move_gimbal"]
+
+    def test_off_in_the_middle_of_a_dance_then_on_again(self):
+        app, _ = self.app()
+        app.brain.play("dance", self.now)
+        self.step(app, 1.5)
+        self.off(app)
+        app, took, moves = self.again(app)
+        self.assertTrue(app.ready and app.room.tracked)
+        self.assertLess(took, 8)
+        self.assertEqual(len(moves), 1)             # only the head up
+        self.step(app, 3)
+        np.testing.assert_allclose(app.room.pose, self.studio.pose(), atol=3)
+
+    def test_moved_while_off_it_starts_over(self):
+        app, _ = self.app()
+        self.off(app)
+        app.room.frames = app.room.frames[:0]       # nothing it sees is what it knew
+        app, _, moves = self.again(app)
+        self.assertTrue(app.ready)
+        self.assertIn(270, [m["angle"] for m in moves])
+
+    def test_starts_without_a_scan_and_learns_the_sides_later(self):
+        app, _ = self.app()
+        app.quick, app.ready = True, False
+        self.studio.log.clear()
+        app.wake()
+        self.assertEqual(sum(n == "move_gimbal" for _, n, _ in self.studio.log), 4)     # finding the middle, nothing else
+        app.people.tracks.clear()
+        for _ in range(4):
+            app.brain.wander(self.now)
+            self.step(app, 4)
+        pans = [k.pose[0] for k in app.room.frames]
+        self.assertLess(min(pans), -20)
+        self.assertGreater(max(pans), 20)
+
+    def test_off_while_it_finds_the_middle(self):
+        app, _ = self.app()
+        app.ready = False
+        app.home(self.now)
+        app.events.put(("panel", ("power", "off"), 0, 0))
+        began = self.now
+        with self.assertRaisesRegex(RuntimeError, "Stopped"):
+            app.heed()
+        self.assertLess(self.now - began, 5)
+        self.assertGreater(self.studio.pose(self.now + 2)[1], 25)
+
+    def test_no_button_gets_new_text_under_the_mouse(self):
+        from focus.panel import PAGE
+        page = PAGE.read_text()
+        self.assertNotRegex(page[page.index("async function tick"):], r"\b(p|nap|power)\.textContent=")
 
 
 class ButtonTake(_Simulated):
@@ -977,6 +1066,26 @@ class LineTests(unittest.TestCase):
         self.assertTrue(closed)
         self.assertTrue(ears.asleep.is_set())
         self.assertIsNone(ears.link)
+
+    def test_a_new_key_opens_a_new_line(self):
+        from focus import config
+        from focus.talk import Ears
+        ears, opened, closed = Ears(queue.Queue()), [], []
+        class Line:
+            duplex, active = True, 1e12
+            finalize = keepalive = lambda self, *a, **k: None
+            close = lambda self: closed.append(1)
+            def send(self, *a, **k):
+                if len(opened) == 1:
+                    config.version += 1         # saved in Settings, in the middle of a talk
+                else:
+                    ears.quit.set()
+        ears.converse = lambda partial: opened.append(1) or Line()
+        for i in range(30):
+            ears.audio.put((i * .1, (np.sin(np.arange(1600) * .07) * (6000 if i > 8 else 0)).astype(np.int16).tobytes()))
+        threading.Timer(5, ears.quit.set).start()
+        ears.session()
+        self.assertEqual((len(opened), len(closed)), (2, 2))
 
     def test_mute_while_connecting_sends_nothing(self):
         from focus.talk import Ears

@@ -1,17 +1,18 @@
 """Always-on conversation. The model hears the room while a session is open and decides when to talk.
+Line is what every provider shares, Duplex is OpenAI. Gemini is in gemini.py, everybody else in chat.py.
 
 Ears opens this when the local gate hears something and closes it after a quiet minute,
 because it is billed by the minute. No people's names are sent. A picture goes out only as the answer to a tool call, when somebody asked for something.
 """
 import base64
 import json
-import os
 import queue
 import threading
 import time
 
 import numpy as np
 
+from . import config
 from .eyes import shrink
 from .sounds import CHARACTERS, speaker
 
@@ -90,6 +91,12 @@ def body(notes):
     return BODY + time.strftime("\nToday is %d %B %Y.\n\n") + notes
 
 
+def one_mind(notes):
+    """For a model that both talks and moves the body."""
+    character = VOICE.split("\n\nBackchannel policy")[0].replace("when you delegate", "to the tool").replace("the backend", "your tools")
+    return f"{character}\n\nYour body:\n{body(notes)}"
+
+
 def tool(name, description, /, **properties):
     return dict(type="function", name=name, description=description, strict=False,
                 parameters=dict(type="object", properties=properties, required=list(properties)))
@@ -121,14 +128,14 @@ def tools(gestures):
     ]
 
 
-class Duplex:
+class Line:
     """Same shape as talk.Transcript, so Ears can use either."""
 
     duplex = True
 
-    def __init__(self, events, partial, mouth, act, facts, gestures, history=(), notes=""):
-        from websockets.sync.client import connect
+    def __init__(self, events, partial, mouth, act, facts, gestures, history=(), notes="", listen=None):
         self.events, self.partial, self.mouth, self.act = events, partial, mouth, act
+        self.gestures, self.listen = gestures, listen      # listen turns sound into words, for those who cannot hear
         self.failed, self.heard, self.said, self.told = None, "", "", facts
         self.briefed = notes
         self.active = time.monotonic()     # last speech from either side
@@ -142,52 +149,10 @@ class Duplex:
         self.next_send = 0.
         self.unheard, self.deaf_since = 0, time.monotonic()    # utterances sent with no transcript coming back
         self.notes = queue.Queue()         # from the loop, which must never wait for the network
-        self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None, ping_interval=6, ping_timeout=8,
-                          additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY_9061"]})
-        try:
-            self.put(type="session.start", session=dict(
-                model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
-                input=[dict(type="message", role=role, content=[dict(
-                    type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
-                audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
-                delegation=dict(type="responses", responses=dict(
-                    model=BACKEND, instructions=body(notes), tools=tools(gestures), tool_choice="auto", reasoning=dict(effort=EFFORT)))))
-            while True:
-                event = json.loads(self.ws.recv(timeout=8))
-                if event["type"] == "error":
-                    raise ConnectionError(event["error"].get("code") or event["error"].get("message"))
-                if event["type"] == "session.started":
-                    break
-        except BaseException:
-            self.ws.close()             # or every retry leaves one open
-            raise
         self.sound = queue.Queue()
+        self.open(facts, history, notes)
         threading.Thread(target=self.read, daemon=True).start()
         threading.Thread(target=self.play, daemon=True).start()
-
-    def put(self, **event):
-        with self.lock:
-            self.ws.send(json.dumps(event))
-
-    def send(self, block, muted=False):
-        # Coughs and toys open the gate too, so be slow to call it deaf, and never hang up in the middle of an answer.
-        now = time.monotonic()
-        if self.unheard >= 6 and now - self.deaf_since > 40 and not self.waiting and now - self.said_at > 10:
-            self.failed = self.failed or "it stopped listening"
-        if self.failed:
-            raise ConnectionError(self.failed)
-        while not self.notes.empty():
-            self.put(**self.notes.get_nowait())
-        x = np.frombuffer(block, np.int16)
-        if muted:
-            # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
-            x = np.zeros_like(x)
-        # What piled up while connecting goes out a little faster than real time. 1.6 times was refused in a long talk.
-        time.sleep(max(0, self.next_send - time.monotonic()))
-        self.next_send = time.monotonic() + len(x)/16000/1.25
-        n = len(x) * 3 // 2                # 16 to 24 kHz
-        x = np.interp(np.arange(n) * 2/3, np.arange(len(x)), x).astype(np.int16)
-        self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
 
     def finalize(self, start, end):
         self.active = self.asked = time.monotonic()    # the transcript trails, an answer may beat it
@@ -210,6 +175,116 @@ class Duplex:
         """Speak only when spoken to. The model does not always keep to that, so this does."""
         return bool(self.waiting) or now - self.asked < OWED or now - self.said_at < 2     # or it is mid-sentence
 
+    def play(self):
+        stream, last, generation = None, 0., self.mouth.generation
+        try:
+            while True:
+                try:
+                    data = self.sound.get(timeout=.25)
+                except queue.Empty:
+                    data = b""
+                if data is None:
+                    break
+                now = time.monotonic()
+                self.flush(now)
+                if generation != self.mouth.generation:    # hushed: drop what is queued
+                    generation = self.mouth.generation
+                    while not self.sound.empty():
+                        if self.sound.get_nowait() is None:
+                            return
+                    self.said = ""
+                    continue
+                loud = len(data) and np.abs(np.frombuffer(data, np.int16)).max() > 200
+                if loud:
+                    last = now
+                if self.mouth.silent:
+                    data = b""
+                if now - last < .5 and data:
+                    if stream is None:
+                        stream = speaker("RawOutputStream", RATE, channels=1, dtype="int16", latency="low")
+                        stream.start()
+                    self.mouth.playing_until = now + len(data)/2/RATE + .45   # and the echo of the room
+                    stream.write(self.mouth.voiced(data))
+                elif self.said.strip() and now - max(last, self.said_at) > 1.3:
+                    text, self.said = self.said.strip(), ""
+                    self.events.put(("said", text, now, 0))
+        except Exception as error:
+            self.failed = self.failed or type(error).__name__
+        finally:
+            if stream:
+                stream.stop()
+                stream.close()
+
+    def pump(self):
+        """Send what waits in notes, when no sound is coming that would carry it."""
+
+    def alive_check(self):
+        # Coughs and toys open the gate too, so be slow to call it deaf, and never hang up in the middle of an answer.
+        now = time.monotonic()
+        if self.unheard >= 6 and now - self.deaf_since > 40 and not self.waiting and now - self.said_at > 10:
+            self.failed = self.failed or "it stopped listening"
+        if self.failed:
+            raise ConnectionError(self.failed)
+
+    def look_up(self, name, arguments):
+        """Carry out one tool call: what to say about it, and a small picture or None."""
+        try:
+            result = self.act(name, arguments)
+        except Exception as error:
+            result = f"That did not work ({type(error).__name__})."
+        if isinstance(result, str):
+            return result, None
+        text, frame = result
+        self.pictures += 1
+        if frame is None or self.pictures > PICTURES:
+            return text + " No more pictures for this question. Answer from the ones you have.", None
+        return text, shrink(frame, 768 if frame.shape[1] < 2 * frame.shape[0] else 1200)
+
+
+class Duplex(Line):
+    """OpenAI's GPT-Live."""
+
+    def open(self, facts, history, notes):
+        from websockets.sync.client import connect
+        self.ws = connect(LIVE, open_timeout=6, close_timeout=1, max_size=None, ping_interval=6, ping_timeout=8,
+                          additional_headers={"Authorization": "Bearer " + config.key("openai")})
+        try:
+            self.put(type="session.start", session=dict(
+                model=MODEL, instructions=VOICE + time.strftime("\n\nToday is %d %B %Y. Right now: ") + facts, speech_eagerness="high",
+                input=[dict(type="message", role=role, content=[dict(
+                    type="input_text" if role == "user" else "output_text", text=text)]) for role, text in history],
+                audio=dict(format=dict(type="audio/pcm", rate=RATE), output=dict(voice="marin")),
+                delegation=dict(type="responses", responses=dict(
+                    model=BACKEND, instructions=body(notes), tools=tools(self.gestures), tool_choice="auto", reasoning=dict(effort=EFFORT)))))
+            while True:
+                event = json.loads(self.ws.recv(timeout=8))
+                if event["type"] == "error":
+                    raise ConnectionError(event["error"].get("code") or event["error"].get("message"))
+                if event["type"] == "session.started":
+                    break
+        except BaseException:
+            self.ws.close()             # or every retry leaves one open
+            raise
+
+    def put(self, **event):
+        with self.lock:
+            self.ws.send(json.dumps(event))
+
+    def send(self, block, muted=False):
+        self.alive_check()
+        while not self.notes.empty():
+            self.put(**self.notes.get_nowait())
+        x = np.frombuffer(block, np.int16)
+        if muted:
+            # ponytail: no echo cancelling, so it is deaf while it talks. Its lines are short.
+            x = np.zeros_like(x)
+        # What piled up while connecting goes out a little faster than real time. 1.6 times was refused in a long talk.
+        time.sleep(max(0, self.next_send - time.monotonic()))
+        self.next_send = time.monotonic() + len(x)/16000/1.25
+        n = len(x) * 3 // 2                # 16 to 24 kHz
+        x = np.interp(np.arange(n) * 2/3, np.arange(len(x)), x).astype(np.int16)
+        self.put(type="session.input_audio.append", audio=base64.b64encode(x.tobytes()).decode())
+
     def tell(self, facts):
         """Silent context, only when something changed."""
         if facts != self.told:
@@ -229,19 +304,10 @@ class Duplex:
         self.notes.put(dict(type="session.commentary.append", delegation_id=None, content=note[:600]))
 
     def run(self, item):
-        try:
-            result = self.act(item["name"], json.loads(item["arguments"] or "{}"))
-        except Exception as error:
-            result = f"That did not work ({type(error).__name__})."
-        if not isinstance(result, str):
-            text, frame = result
-            self.pictures += 1
-            if frame is None or self.pictures > PICTURES:
-                result = text + " No more pictures for this question. Answer from the ones you have."
-            else:
-                small = shrink(frame, 768 if frame.shape[1] < 2 * frame.shape[0] else 1200)
-                result = [dict(type="input_text", text=text),
-                          dict(type="input_image", image_url="data:image/jpeg;base64," + base64.b64encode(small).decode())]
+        result, small = self.look_up(item["name"], json.loads(item["arguments"] or "{}"))
+        if small:
+            result = [dict(type="input_text", text=result),
+                      dict(type="input_image", image_url="data:image/jpeg;base64," + base64.b64encode(small).decode())]
         try:
             self.put(type="response.item.create", item=dict(
                 type="function_call_output", call_id=item["call_id"], output=result))
@@ -302,46 +368,6 @@ class Duplex:
             self.failed = self.failed or type(error).__name__
         self.failed = self.failed or "closed"
         self.sound.put(None)
-
-    def play(self):
-        stream, last, generation = None, 0., self.mouth.generation
-        try:
-            while True:
-                try:
-                    data = self.sound.get(timeout=.25)
-                except queue.Empty:
-                    data = b""
-                if data is None:
-                    break
-                now = time.monotonic()
-                self.flush(now)
-                if generation != self.mouth.generation:    # hushed: drop what is queued
-                    generation = self.mouth.generation
-                    while not self.sound.empty():
-                        if self.sound.get_nowait() is None:
-                            return
-                    self.said = ""
-                    continue
-                loud = len(data) and np.abs(np.frombuffer(data, np.int16)).max() > 200
-                if loud:
-                    last = now
-                if self.mouth.silent:
-                    data = b""
-                if now - last < .5 and data:
-                    if stream is None:
-                        stream = speaker("RawOutputStream", RATE, channels=1, dtype="int16", latency="low")
-                        stream.start()
-                    self.mouth.playing_until = now + len(data)/2/RATE + .45   # and the echo of the room
-                    stream.write(self.mouth.voiced(data))
-                elif self.said.strip() and now - max(last, self.said_at) > 1.3:
-                    text, self.said = self.said.strip(), ""
-                    self.events.put(("said", text, now, 0))
-        except Exception as error:
-            self.failed = self.failed or type(error).__name__
-        finally:
-            if stream:
-                stream.stop()
-                stream.close()
 
     def close(self):
         try:

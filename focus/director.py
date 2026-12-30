@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from . import config
 from .actions import ACTIONS, DEFAULT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,16 +39,16 @@ def direct(mode, event):
         return ARC[index % len(ARC)]
     if mode != "pi" or event not in {"caught", "trick"}:
         raise ValueError("Unknown director or event")
-    key = os.getenv("OPENAI_API_KEY_9061")
+    key = config.key("openai")
     if not key:
-        raise RuntimeError("Pi requires OPENAI_API_KEY_9061 in your environment.")
+        raise RuntimeError("Pi requires an OpenAI key. Export OPENAI_API_KEY or add it in Settings.")
     allowed = [name for name in ACTIONS if name not in recent[-2:]]
     payload = dict(event=event, recent=recent, allowed=allowed)
     try:
         result = subprocess.run(
             ["node", str(ROOT / "agent" / "choose.mjs")],
             input=json.dumps(payload), text=True, capture_output=True, timeout=10,
-            env={"PATH": os.environ["PATH"], "OPENAI_API_KEY_9061": key},
+            env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": key},
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("Pi unavailable or timed out. Try --agent local.") from exc
