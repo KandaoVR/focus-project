@@ -103,6 +103,9 @@ class Alive:
         self.options = dict(mischief=mischief, reel=reel)
         self.brain = None
         self.panel_dance_steps = None
+        self.panel_gesture_moves = None
+        self.panel_gesture_index = 0
+        self.panel_gesture_start = 0.
         self.gate, self.gate_at, self.clear_since = None, 0., None
         self.call = None
         self.held = False              # meeting asked for by voice or panel
@@ -930,7 +933,6 @@ class Alive:
                     continue
                 self.stop_panel_dance()
                 try:
-                    self.s.command("set_ai_tracking", enabled=False)
                     self.s.ensure_manual()
                 except (RuntimeError, TimeoutError) as error:
                     self.brain.note(now, f"Dance not started: {error}")
@@ -942,6 +944,23 @@ class Alive:
                 self.dance_pose = self.room.pose.copy()
                 self.dance_next = self.dance_end = now
                 self.on_target = False
+            elif kind == "panel" and value[0] in {"nod", "shake"}:
+                if self.gate not in (None, "taken over") or self.leaving or self.held:
+                    continue
+                if self.status() not in (None, "taken over"):
+                    continue
+                self.stop_panel_dance()
+                try:
+                    from .basic_gestures import commands
+                    self.s.ensure_manual()
+                    if not self.brain.frozen:
+                        self.brain.cancel()
+                    self.panel_gesture_moves = list(commands(value[0], bpm=255))
+                    self.panel_gesture_index = 0
+                    self.panel_gesture_start = time.monotonic()
+                except (RuntimeError, TimeoutError) as error:
+                    self.brain.note(now, f"Gesture not started: {error}")
+                    self.panel_gesture_moves = None
             elif kind == "panel" and value[0] == "gimbal":
                 if self.gate not in (None, "taken over") or self.leaving or self.held:
                     continue
@@ -1081,11 +1100,29 @@ class Alive:
     # The loop
 
     def stop_panel_dance(self):
+        self.stop_panel_gesture()
         if self.panel_dance_steps is not None:
             self.s.call("stop_move_gimbal")
             self.panel_dance_steps = None
             if self.brain.playing == "dance":
                 self.brain.cancel()
+
+    def stop_panel_gesture(self):
+        if self.panel_gesture_moves is not None:
+            self.s.call("stop_move_gimbal")
+            self.panel_gesture_moves = None
+            self.panel_gesture_index = 0
+
+    def queued_basic_gesture(self, now):
+        if self.panel_gesture_index >= len(self.panel_gesture_moves):
+            self.stop_panel_gesture()
+            return
+        when, direction, angle = self.panel_gesture_moves[self.panel_gesture_index]
+        if time.monotonic() < self.panel_gesture_start + when:
+            return
+        self.s.command("move_gimbal", direction=direction, angle=angle,
+                       type="relative", speed=88, timeout=4000)
+        self.panel_gesture_index += 1
 
     def queued_dance(self, now):
         """Feed the firmware queue without waiting for visual arrival at each beat."""
@@ -1118,7 +1155,6 @@ class Alive:
             self.panel_dance_steps = None
             self.brain.cancel()
             self.on_target = False
-            self.s.command("set_ai_tracking", enabled=True)
 
     def tick(self):
         now = time.monotonic()
@@ -1144,6 +1180,13 @@ class Alive:
                     self.brain.note(now, f"Dance interrupted: {error}")
                 return
             self.stop_panel_dance()
+        if self.panel_gesture_moves is not None:
+            try:
+                self.queued_basic_gesture(now)
+            except (RuntimeError, TimeoutError) as error:
+                self.stop_panel_gesture()
+                self.brain.note(now, f"Gesture interrupted: {error}")
+            return
         if self.ears:
             # A moment to say good night, then the line is cut.
             if self.brain.asleep and (now - self.brain.asleep_at > 7 or not self.ears.link):
