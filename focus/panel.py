@@ -12,11 +12,12 @@ import numpy as np
 
 from . import config
 from .brain import MOVES
+from .basic_gestures import PANEL_ACTIONS
 from .talk import COMMANDS
 
 PAGE = Path(__file__).with_name("panel.html")
 PREVIEW_INTERVAL = 1 / 30
-ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | {"focus", "spontaneous", "voice", "mic", "wake", "power", "character", "gimbal", "show"}
+ALLOWED = {name for name, _ in COMMANDS} | set(MOVES) | PANEL_ACTIONS | {"focus", "spontaneous", "voice", "mic", "wake", "power", "character", "gimbal", "show"}
 
 
 class Server(ThreadingHTTPServer):

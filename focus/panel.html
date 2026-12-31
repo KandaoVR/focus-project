@@ -92,7 +92,7 @@ for(const[n,t,d]of[['spontaneous','Spontaneous','Listens, chats and plays'],['fo
 for(const[n,t,d]of[['marin','Marin','Words'],['focus','Focus','Chimes'],['duck','Duck','Quacks']]){
  const l=document.createElement('label');l.className='m';l.innerHTML=`<input type="radio" name="c" value="${n}"><b>${t}</b><small>${d}</small>`;l.firstChild.onchange=()=>{picked=Date.now();act('character',n)};$('cast').append(l)}
 const button=(t,f)=>{const b=document.createElement('button');b.className='b';b.textContent=t;b.onclick=f;$('acts').append(b)}
-for(const[t,n]of[['Nod','nod'],['Shake head','shake'],['Dance','dance']])button(t,()=>act(n))
+for(const[t,n]of[['Nod','nod'],['Shake head','shake'],['Dance','dance'],['Peekaboo','peekaboo'],['Turn left','turn_left'],['Turn right','turn_right'],['Stand','stand'],['Small circle','small_circle']])button(t,()=>act(n))
 for(const[id,n]of[['voice','voice'],['micb','mic']])$(id).onclick=()=>act(n,$(id).classList.contains('off')?'on':'off')
 // Only when it changes: new text under a held mouse button swallows the click.
 const label=(b,t)=>{if(b.textContent!==t)b.textContent=t}

@@ -21,6 +21,7 @@ import numpy as np
 
 from . import config
 from .brain import CHAT, MOVES, Brain
+from .basic_gestures import PANEL_ACTIONS, commands as gesture_commands
 from .calls import Calls
 from .chat import Chat
 from .duplex import Duplex
@@ -944,20 +945,28 @@ class Alive:
                 self.dance_pose = self.room.pose.copy()
                 self.dance_next = self.dance_end = now
                 self.on_target = False
-            elif kind == "panel" and value[0] in {"nod", "shake"}:
+            elif kind == "panel" and value[0] in PANEL_ACTIONS:
                 if self.gate not in (None, "taken over") or self.leaving or self.held:
                     continue
                 if self.status() not in (None, "taken over"):
                     continue
                 self.stop_panel_dance()
                 try:
-                    from .basic_gestures import commands
                     self.s.ensure_manual()
+                    if self.gate == "taken over":
+                        self.leave(now)
                     if not self.brain.frozen:
                         self.brain.cancel()
-                    self.panel_gesture_moves = list(commands(value[0], bpm=255))
+                    self.panel_gesture_moves = list(gesture_commands(value[0], bpm=255, tilt=self.room.pose[1]))
+                    circle = value[0] == "small_circle"
+                    self.panel_gesture_speed = 80 if circle else 88
+                    self.panel_gesture_interval = .050 if circle else None
                     self.panel_gesture_index = 0
                     self.panel_gesture_start = time.monotonic()
+                    self.panel_gesture_end = self.panel_gesture_start
+                    if value[0] == "peekaboo":
+                        from .secret import GIF_SECONDS
+                        self.panel_gesture_end += GIF_SECONDS
                 except (RuntimeError, TimeoutError) as error:
                     self.brain.note(now, f"Gesture not started: {error}")
                     self.panel_gesture_moves = None
@@ -988,6 +997,8 @@ class Alive:
             elif kind == "panel" and value[0] in {"voice", "mic"}:
                 self.toggle(*value, now)
             elif kind == "panel":
+                if value[0] == "stop":
+                    self.stop_panel_dance()
                 if value[0] == "zoom_out" and self.lens_sure and not self.direct_capture:
                     self.lens, self.lens_sure, self.lens_at = 0, False, now - LENS
                 self.change(self.brain.obey(*value, now) if value[0] in MODES or not self.gate else None, now)
@@ -1115,14 +1126,24 @@ class Alive:
 
     def queued_basic_gesture(self, now):
         if self.panel_gesture_index >= len(self.panel_gesture_moves):
-            self.stop_panel_gesture()
+            if now >= self.panel_gesture_end:
+                self.panel_gesture_moves = None
             return
         when, direction, angle = self.panel_gesture_moves[self.panel_gesture_index]
-        if time.monotonic() < self.panel_gesture_start + when:
+        sent = time.monotonic()
+        deadline = self.panel_gesture_start
+        if self.panel_gesture_interval is None:
+            deadline += when
+        if sent < deadline:
             return
+        if self.panel_gesture_interval is not None:
+            # Like the standalone runner, count from dispatch, not from the first beat.
+            self.panel_gesture_start = sent + self.panel_gesture_interval
         self.s.command("move_gimbal", direction=direction, angle=angle,
-                       type="relative", speed=88, timeout=4000)
+                       type="relative", speed=self.panel_gesture_speed, timeout=4000)
         self.panel_gesture_index += 1
+        move_end = time.monotonic() + LATENCY + travel_time(angle / GAIN, int(direction in ("up", "down")))
+        self.panel_gesture_end = max(self.panel_gesture_end, move_end)
 
     def queued_dance(self, now):
         """Feed the firmware queue without waiting for visual arrival at each beat."""
@@ -1240,8 +1261,9 @@ class Alive:
             zoom_next = not self.direct_capture and self.brain.zoom_next
             near = self.neck.reads_as(target, now) and not zoom_next
             dancing = self.brain.playing == "dance"
+            speed = {"hm": 80, "dance": 88}.get(self.brain.playing)
             self.on_target = self.neck.aim(target, now, dead=4 if zoom_next else 2,
-                                           speed=88 if dancing else None, dance=dancing) or near
+                                           speed=speed, dance=dancing) or near
         if self.recorder.on:
             b = self.brain
             self.recorder.add("state", now, dict(
