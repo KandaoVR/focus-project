@@ -29,7 +29,7 @@ from .faces import LOCAL
 from .feedback import LIMIT, Recorder
 from .gemini import Gemini
 from .home import Homing
-from .neck import GAIN, LATENCY, SCAN_DOWN, TOP, Neck, travel_time
+from .neck import DANCE_INTERVAL_SCALE, GAIN, LATENCY, SCAN_DOWN, TOP, Neck, travel_time
 from .panorama import Panorama
 from .people import People
 from .slam import Map, bearing, project
@@ -148,6 +148,7 @@ class Alive:
 
     def enter(self, gate, now):
         """Go normal. Quiet first, then hand the camera to Studio's own tracking."""
+        self.stop_panel_dance()
         if self.homing_at is not None:
             self.s.call("stop_move_gimbal")
             self.homing_at = None
@@ -913,6 +914,7 @@ class Alive:
                     self.think(f'They said: "{value}"')
             elif kind == "panel" and value[0] == "power":
                 if value[1] == "off":
+                    self.stop_panel_dance()
                     self.leaving = True         # now, without a good night. run() puts the head down
                     if self.neck.moving(now) or self.homing_at:
                         self.s.call("stop_move_gimbal")
@@ -926,6 +928,7 @@ class Alive:
                     continue
                 if self.status() not in (None, "taken over"):
                     continue
+                self.stop_panel_dance()
                 try:
                     self.s.command("set_ai_tracking", enabled=False)
                     self.s.ensure_manual()
@@ -936,12 +939,15 @@ class Alive:
                     self.leave(now)
                 self.brain.obey("dance", None, now)
                 self.panel_dance_steps = self.brain.steps
+                self.dance_pose = self.room.pose.copy()
+                self.dance_next = self.dance_end = now
                 self.on_target = False
             elif kind == "panel" and value[0] == "gimbal":
                 if self.gate not in (None, "taken over") or self.leaving or self.held:
                     continue
                 direction, _, speed = (value[1] or "").partition(":")
                 try:
+                    self.stop_panel_dance()
                     if direction == "stop":
                         self.s.call("stop_move_gimbal")
                     elif direction in {"up", "down", "left", "right"} and speed in {"step", "10", "20", "60"} and (speed == "step" or now - start < .6):
@@ -1074,6 +1080,46 @@ class Alive:
 
     # The loop
 
+    def stop_panel_dance(self):
+        if self.panel_dance_steps is not None:
+            self.s.call("stop_move_gimbal")
+            self.panel_dance_steps = None
+            if self.brain.playing == "dance":
+                self.brain.cancel()
+
+    def queued_dance(self, now):
+        """Feed the firmware queue without waiting for visual arrival at each beat."""
+        self.gesture_cue(now)
+        self.set_lens(0, now)
+        self.check_lens(now)
+        if self.zoomed(now):
+            time.sleep(.02)
+            return
+        if self.panel_dance_steps:
+            time.sleep(max(0, self.dance_next - time.monotonic()))
+            step = self.panel_dance_steps.popleft()
+            target = self.neck.within(step.target)
+            delta = target - self.dance_pose
+            axis = int(np.argmax(np.abs(delta)))
+            degrees = delta[axis]
+            if abs(degrees) < .1:
+                return
+            direction = (("left", "right"), ("up", "down"))[axis][int(degrees > 0)]
+            sent = time.monotonic()
+            self.s.call("move_gimbal", direction=direction, angle=round(abs(degrees)*GAIN, 1),
+                        type="relative", speed=88, timeout=4000)
+            duration = travel_time(degrees, axis)
+            self.dance_pose[axis] = target[axis]
+            self.dance_next = sent + duration * DANCE_INTERVAL_SCALE
+            self.dance_end = max(self.dance_end, sent + LATENCY) + duration
+        elif now < self.dance_end:
+            self.see(now, self.dance_pose, False)
+        else:
+            self.panel_dance_steps = None
+            self.brain.cancel()
+            self.on_target = False
+            self.s.command("set_ai_tracking", enabled=True)
+
     def tick(self):
         now = time.monotonic()
         self.handle(now)
@@ -1089,6 +1135,15 @@ class Alive:
         if gate or self.held:
             self.enter(gate or "meeting", now)
             return
+        if self.panel_dance_steps is not None:
+            if self.brain.playing == "dance" and self.panel_dance_steps is self.brain.steps:
+                try:
+                    self.queued_dance(now)
+                except (RuntimeError, TimeoutError) as error:
+                    self.stop_panel_dance()
+                    self.brain.note(now, f"Dance interrupted: {error}")
+                return
+            self.stop_panel_dance()
         if self.ears:
             # A moment to say good night, then the line is cut.
             if self.brain.asleep and (now - self.brain.asleep_at > 7 or not self.ears.link):
@@ -1121,17 +1176,12 @@ class Alive:
             self.sure_at = now
             return
         self.moved_base(now, moving)
-        panel_dance = self.brain.playing == "dance" and self.panel_dance_steps is self.brain.steps
-        final_beat = panel_dance and not self.brain.steps and self.brain.current is not None
-        target = self.brain.tick(now, self.on_target, arrived)
-        if final_beat and self.on_target and self.brain.playing != "dance":
-            self.panel_dance_steps = None
-            self.on_target = False
-            try:
-                self.s.command("set_ai_tracking", enabled=True)
-            except (RuntimeError, TimeoutError) as error:
-                self.brain.note(now, f"Could not enable tracking after Dance: {error}")
-            return
+        on_target = self.on_target
+        # Consume a dance handoff on this frame, not on the frame after aim notices it.
+        if (self.brain.playing == "dance" and self.brain.current and self.brain.steps
+                and self.brain.current.hold == 0 and not self.zoomed(now)):
+            on_target = on_target or self.neck.can_handoff(self.brain.goal, now)
+        target = self.brain.tick(now, on_target, arrived)
         target = self.steady(now, moving, target)
         self.gesture_cue(now)
         self.on_target = False
@@ -1148,7 +1198,7 @@ class Alive:
             near = self.neck.reads_as(target, now) and not zoom_next
             dancing = self.brain.playing == "dance"
             self.on_target = self.neck.aim(target, now, dead=4 if zoom_next else 2,
-                                           speed=81 if dancing else None, dance=dancing) or near
+                                           speed=88 if dancing else None, dance=dancing) or near
         if self.recorder.on:
             b = self.brain
             self.recorder.add("state", now, dict(

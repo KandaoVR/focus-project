@@ -845,7 +845,9 @@ class ButtonTake(_Simulated):
         tracking = [(i, args["enabled"]) for i, (name, args) in enumerate(commands)
                     if name == "set_ai_tracking"]
         self.assertEqual(tracking, [(0, False), (len(commands)-1, True)])
-        self.assertGreater(len(commands), 2)
+        moves = [when for when, name, _ in self.studio.log if name == "move_gimbal"]
+        self.assertEqual(len(moves), 8)
+        self.assertAlmostEqual(moves[-1] - moves[0], .568, places=3)
 
     def test_silent_and_wide_in_a_call(self):
         app, _ = self.app()

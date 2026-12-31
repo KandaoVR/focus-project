@@ -2,6 +2,7 @@
 import numpy as np
 
 GAIN = .88     # ask for this much of a turn. The motor goes about 13% too far, measured against the room
+DANCE_INTERVAL_SCALE = .1
 LATENCY = .33  # command to visible motion, measured. Holds are what a viewer sees.
 
 
@@ -79,6 +80,11 @@ class Neck:
         """Studio drops a command now and then. In a chain nobody would notice, and every later pose would be off."""
         return bool(self.room.tracked and np.linalg.norm(self.reckon(now) - self.start) > 5
                     and np.linalg.norm(self.room.pose - self.start) < 1.5)
+
+    def can_handoff(self, target, now):
+        """The pending move covers this waypoint and its replacement can be sent now."""
+        return (self.early and not self.moving(now) and np.array_equal(self.goal, target)
+                and np.max(np.abs(self.within(target) - self.end)) <= 2 and not self.lost_order(now))
 
     def reads_as(self, target, now):
         """The main move toward this target is over, only a trim is left."""
