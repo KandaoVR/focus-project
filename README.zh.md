@@ -18,7 +18,7 @@ Focus 待在你的桌上，认真工作，礼貌地看着你。然后，你移�
 
 ## 背后是什么
 
-它的身体是一台真正的[看到科技（Kandao）](https://www.kandaovr.com) Focus：带两轴电动云台的摄像头。配套的桌面软件 Focus Studio 自带一个 **MCP 服务器**，也就是让 AI 智能体使用工具的标准接口。这个项目想展示的，就是它能带来什么。
+它的身体是一台真正的[看到科技（Kandao）](https://www.kandaovr.com) Focus：带两轴电动云台的摄像头。配套的桌面软件 Focus Studio 自带一个 **[MCP 服务器](https://www.kandaovr.com/focus/mcp-server)**，也就是让 AI 智能体使用工具的标准接口。这个项目想展示的，就是它能带来什么。
 
 通过 16 个工具，智能体可以转头（`move_gimbal`）、看画面（`capture_snapshot`）、变焦（`set_zoom`）、交给人脸跟踪（`set_ai_tracking`）等等。Focus 的一举一动都经过它们。我们加上的是对房间的记忆、一点礼貌，和一点不礼貌。
 
