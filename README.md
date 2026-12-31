@@ -18,7 +18,7 @@ The moment a call starts, it sits up straight and is a normal webcam again. You 
 
 ## What is behind it
 
-The body is a real [Kandao](https://www.kandaovr.com) Focus, a webcam on a motorised two-axis head. Its desktop app, Focus Studio, comes with an **MCP server**: a standard way for AI agents to use a tool. This project shows what that makes possible.
+The body is a real [Kandao](https://www.kandaovr.com) Focus, a webcam on a motorised two-axis head. Its desktop app, Focus Studio, comes with an **[MCP server](https://www.kandaovr.com/focus/mcp-server)**: a standard way for AI agents to use a tool. This project shows what that makes possible.
 
 Through 16 tools an agent can turn the head (`move_gimbal`), look (`capture_snapshot`), zoom (`set_zoom`), hand over to face tracking (`set_ai_tracking`) and more. Everything Focus does goes through them. We added a memory of the room, some manners, and a lack of them.
 
