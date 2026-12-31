@@ -118,7 +118,7 @@ def slab(x, y, cx, cy, hx, hy, r):
 def arm(p):
     """One moulding: a rounded door on the left whose foot sweeps into the round plate it turns on."""
     x, y, z = p[..., 0], p[..., 1], p[..., 2]
-    door = smax(slab(x, z, -201, 555, 73, 256, 34), slab(y, z, 0, 560, 150, 251, 116), 26)
+    door = smax(slab(x, z, -201, 555, 73, 256, 50), slab(y, z, 0, 560, 150, 251, 146), 18)
     door = smax(door, slab(x, z, 125, 900, 400, 588, 150), 14)       # the big outer curve at the bottom
     radius = np.hypot(x, y)
     plate = smax(smax(radius - 203, np.abs(z - 316) - 18, 3), (radius + z - 526) * .707, 5)
@@ -250,8 +250,9 @@ def build():
 
     tilt = empty("Tilt", AXIS, pan)
     F = -205                                                # the front of the lens
-    lathe("Hub", [(0, -52), (84, -52), (92, -46), (92, 30), (0, 30)], body, tilt, (-190*U, 0, 0)).rotation_euler.z = -pi/2
-    lathe("Hub gap", [(97, -56), (97, 0)], well, tilt, (-170*U, 0, 0)).rotation_euler.z = -pi/2
+    # A collar as big as the arm's round top, on the same centre, running into the barrel. Only a thin seam between.
+    lathe("Hub", [(0, -31), (143, -31), (147, -27), (147, 130), (0, 130)], body, tilt, (-190*U, 0, 0)).rotation_euler.z = -pi/2
+    lathe("Hub gap", [(0, -48), (139, -48), (139, -25)], well, tilt, (-170*U, 0, 0)).rotation_euler.z = -pi/2
     lathe("Barrel", [(150, F+34), (166, F+34), (169, F+37), (169, 168), *rounded(169, 168, 143, 194)[1:], (143, 194)][:3] +
           [(169, 166)] + [(169 - 28*(1-cos(t*pi/20)), 166 + 28*sin(t*pi/20)) for t in range(1, 11)] + [(139, 194), (137, 191), (0, 191)], body, tilt)
     lathe("Seam", [(163, F+28), (163, F+40)], well, tilt)
